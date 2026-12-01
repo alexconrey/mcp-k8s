@@ -12,6 +12,61 @@ release workflow refuses a tag that doesn't match `Cargo.toml`,
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-01
+
+MCP protocol revision 2026-07-28 alongside 2025-11-25; Agent Skills over MCP
+(the Skills extension engine in the library, and two bundled skills the
+server serves); `get_pod_logs` `previous`; metrics over OpenTelemetry only,
+now that the Prometheus metrics deprecated in v0.7.0 and `/metrics` are gone;
+and a `service.instance.id` per replica.
+
+**Upgrading:**
+- **Server operators:**
+  - **`/metrics` and the Prometheus metrics are gone.** Remove scrape jobs
+    for `/metrics`. Export over OTLP (`OTEL_EXPORTER_OTLP_ENDPOINT`, Helm
+    `otel.*`) to a Collector or to Prometheus's OTLP receiver, and move
+    dashboards and alerts to `mcp_server_operation_duration_seconds_*`.
+    [Removed Prometheus metrics](docs/src/telemetry.md#removed-prometheus-metrics)
+    maps every old query.
+  - **Exported telemetry carries `service.instance.id`,** which Prometheus
+    makes the `instance` label: the pod name (`POD_NAME`, which the Helm
+    chart and the Kustomize manifests now set), else `HOSTNAME`, else a
+    random UUID chosen at startup. Replicas no longer overwrite each other's
+    series. A value set in `OTEL_RESOURCE_ATTRIBUTES` (Helm
+    `otel.resourceAttributes`) still wins, and the chart doesn't add
+    `POD_NAME` if `extraEnv` or `otel.extraEnv` already set it.
+  - **Protocol 2026-07-28 needs no configuration.** A request with
+    `io.modelcontextprotocol/protocolVersion` in `params._meta` is served
+    statelessly per 2026-07-28; `initialize` and 2025-11-25 clients are
+    served exactly as before. Over HTTP, 2026-07-28 requests carry
+    `MCP-Protocol-Version`, `Mcp-Method` and, for some methods, `Mcp-Name`
+    headers that must match the body, so a proxy in front must pass them
+    through. See [Protocol Support](docs/src/protocol.md).
+  - **Skills:** 2026-07-28 clients see the Skills extension and the bundled
+    `troubleshoot-workload` and `safe-rollout` skills; 2025-11-25 clients
+    don't. Nothing to configure. See [Skills](docs/src/skills.md).
+  - `get_pod_logs` takes `previous: true` for a container's previous
+    instance. It reads the same `pods/log` subresource, so RBAC is unchanged.
+  - `notifications/cancelled` is accepted and ignored on both revisions: no
+    reply on stdio (it got a `-32601` error with a `null` id), `202` over
+    HTTP.
+- **Library users** (deckwatch): pin `tag = "v0.8.0"`. kube 5, k8s-openapi
+  0.29 and the MSRV (1.95) are unchanged.
+  - `cargo semver-checks` against v0.7.0 finds one API break, hence the
+    minor release: `JsonRpcError` has a new public field, `data`, so a struct
+    literal must set it (or use `JsonRpcError::new(code, message)`).
+    deckwatch builds none.
+  - `mcp::handle_tool` no longer records anything through the `metrics`
+    facade. The same data is the `mcp.server.operation.duration` event that
+    `tracing-opentelemetry`'s `MetricsLayer` turns into a histogram.
+  - New, without the `server` feature: `mcp_k8s::skills` (`SkillRegistry`,
+    `Skill::from_files`, `skills::lint`) to serve the bundled skills and your
+    own, and helpers to serve both protocol revisions (`mcp::revision`,
+    `mcp::streamable_http`, `mcp::extension`, the `JsonRpcError`
+    constructors); see
+    [For library users](docs/src/protocol.md#for-library-users). The crate's
+    `build.rs` now runs in your build and embeds the repository's `skills/`.
+
 ### Breaking changes
 - **The deprecated Prometheus metrics and the `/metrics` endpoint are
   removed.** `mcp_k8s_tool_calls_total{tool,status}`,
@@ -46,6 +101,15 @@ release workflow refuses a tag that doesn't match `Cargo.toml`,
   code that builds it with a struct literal must set it; use
   `JsonRpcError::new(code, message)`. deckwatch doesn't build one. (#50)
 
+### Known limitations
+- Not implemented for 2026-07-28: `subscriptions/listen` (the server sends no
+  list-changed or resource-update notifications, and doesn't advertise
+  `listChanged` or `subscribe`), `Mcp-Param-*` headers (ignored: no tool
+  marks a parameter with `x-mcp-header`) and server-initiated input requests
+  (the server never asks the client for input).
+- The 2026-07-28 support hasn't been run against the official MCP
+  conformance suite.
+
 ### Added
 
 - **Agent Skills: the Skills extension engine in the library**
@@ -68,8 +132,8 @@ release workflow refuses a tag that doesn't match `Cargo.toml`,
     limits, references, tool names that exist), for embedders' tests.
   - The library now depends on `sha2` (its dependencies were already in the
     graph) and uses `serde-saphyr`, already in the graph through kube.
-  - The `mcp-k8s` server serves the skills once it speaks protocol revision
-    2026-07-28 (#47). (#48)
+  - The `mcp-k8s` server serves them to 2026-07-28 clients (see below).
+    (#48)
 - **Two bundled skills:** `troubleshoot-workload`, a read-only triage of a
   failing Deployment, StatefulSet, DaemonSet, Job or Pod (`CrashLoopBackOff`,
   `ImagePullBackOff`, `OOMKilled`, `Pending`, probe failures, failed Jobs),

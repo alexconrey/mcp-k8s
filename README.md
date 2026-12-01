@@ -351,7 +351,7 @@ own binary:
 
 ```toml
 [dependencies]
-mcp-k8s = { git = "https://github.com/alexconrey/mcp-k8s.git", tag = "v0.5.0", default-features = false }
+mcp-k8s = { git = "https://github.com/alexconrey/mcp-k8s.git", tag = "v0.8.0", default-features = false }
 kube = "5"
 k8s-openapi = { version = "0.29", features = ["v1_33"] }
 ```
