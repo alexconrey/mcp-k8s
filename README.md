@@ -238,6 +238,10 @@ OTEL_RESOURCE_ATTRIBUTES=k8s.cluster.name=prod mcp-k8s --http
   `MCP_K8S_OTEL_FILTER` (default `info`) for what gets exported. In Helm, set
   `otel.endpoint`. TLS uses rustls with the same ring provider as the rest of
   the binary. Telemetry is flushed on SIGTERM/SIGINT.
+- **Resource:** `service.name`, `service.version` and `service.instance.id`,
+  which defaults to `POD_NAME` (the Helm chart and the Kustomize manifests
+  set it), else `HOSTNAME`, else a random UUID chosen at startup, so replicas
+  don't overwrite each other's series. `OTEL_RESOURCE_ATTRIBUTES` wins.
 - **Span** `tools/call <tool>` (kind SERVER): `mcp.method.name`,
   `gen_ai.tool.name`, `gen_ai.operation.name=execute_tool`,
   `jsonrpc.request.id`, `mcp.protocol.version`, `client.address`,
@@ -488,7 +492,7 @@ page have the full recipe; the binary's `src/otel.rs` is a working example.
 ## Testing
 
 ```bash
-cargo test                                      # 627 unit + 53 binary + 12 integration + 36 guardrail + 15 namespace-allowlist + 8 skills + 9 typed-tool tests
+cargo test                                      # 627 unit + 57 binary + 12 integration + 36 guardrail + 15 namespace-allowlist + 8 skills + 9 typed-tool tests
 cargo test --no-default-features                # the same, as library consumers build it
 cargo test --test k3s_integration -- --ignored  # 13 k3s tests (needs Docker)
 cargo test --test k3s_workloads -- --ignored --test-threads=1  # 3 k3s tests for the typed tools and guardrails

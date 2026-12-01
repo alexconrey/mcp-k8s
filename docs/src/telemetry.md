@@ -35,6 +35,7 @@ mcp-k8s --http
 | `OTEL_EXPORTER_OTLP_TIMEOUT` (and per-signal) | `10000` | Export timeout in milliseconds. |
 | `OTEL_SERVICE_NAME` | `mcp-k8s` | `service.name`. `service.version` is set to the mcp-k8s version. |
 | `OTEL_RESOURCE_ATTRIBUTES` | | More resource attributes. Put `k8s.cluster.name` here for a single-cluster deployment. |
+| `POD_NAME`, `HOSTNAME` | | `service.instance.id`, unless `OTEL_RESOURCE_ATTRIBUTES` sets it: `POD_NAME` (the Helm chart and the Kustomize manifests set it to the pod's name), else `HOSTNAME`, else a random UUID chosen at startup. Replicas exporting to the same backend need different ids, or their metric series overwrite each other. |
 | `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | `parentbased_always_on` | Trace sampling, e.g. `parentbased_traceidratio` and `0.25`. |
 | `OTEL_{TRACES,METRICS,LOGS}_EXPORTER` | `otlp` | `none` turns one signal off. |
 | `OTEL_SDK_DISABLED` | `false` | `true` turns all export off. |
@@ -282,22 +283,19 @@ underscores: `mcp_method_name`, `gen_ai_tool_name`, `error_type`,
 use the same names.
 
 Prometheus takes the `job` label from `service.name` (`mcp-k8s`) and
-`instance` from `service.instance.id`, which mcp-k8s doesn't set. A scrape
-used to label each pod; with more than one replica, give each pod its own
-`service.instance.id`, or their series collide. With the Helm chart, leave
-`otel.endpoint` empty and set:
+`instance` from `service.instance.id`. mcp-k8s sets that to the pod name
+(`POD_NAME`, which the Helm chart and the Kustomize manifests set), so each
+replica keeps its own series, as a scrape used to label each pod. Without
+`POD_NAME` it uses `HOSTNAME`, and without either, a random UUID chosen at
+startup. A `service.instance.id` set in `OTEL_RESOURCE_ATTRIBUTES` (Helm
+`otel.resourceAttributes`) wins. With the Helm chart, leave `otel.endpoint`
+empty and set:
 
 ```yaml
 otel:
   extraEnv:
     - name: OTEL_EXPORTER_OTLP_METRICS_ENDPOINT
       value: http://prometheus.monitoring:9090/api/v1/otlp/v1/metrics
-    - name: POD_NAME
-      valueFrom:
-        fieldRef:
-          fieldPath: metadata.name
-    - name: OTEL_RESOURCE_ATTRIBUTES
-      value: service.instance.id=$(POD_NAME)
 ```
 
 ### Query migration

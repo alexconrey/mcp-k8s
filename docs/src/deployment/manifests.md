@@ -144,6 +144,12 @@ spec:
               containerPort: 8080
               protocol: TCP
           env:
+            # The default OpenTelemetry service.instance.id, so replicas'
+            # telemetry stays apart.
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
             - name: MCP_K8S_LISTEN
               value: "0.0.0.0:8080"
           livenessProbe:

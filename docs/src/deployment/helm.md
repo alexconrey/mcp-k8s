@@ -203,6 +203,12 @@ is empty. The chart has no Prometheus scrape configuration: the server has no
 `/metrics` endpoint since v0.8.0. To send the metric straight to Prometheus,
 see [Getting the histogram into Prometheus](../telemetry.md#getting-the-histogram-into-prometheus).
 
+The chart sets `POD_NAME` from the downward API, and the server makes it the
+`service.instance.id` resource attribute, so replicas' telemetry stays apart.
+A `service.instance.id` in `otel.resourceAttributes` wins. If `extraEnv` or
+`otel.extraEnv` sets `POD_NAME`, the chart leaves it to them: a duplicate
+variable fails server-side apply.
+
 | Key | Default | Description |
 |-----|---------|-------------|
 | `otel.endpoint` | `""` | `OTEL_EXPORTER_OTLP_ENDPOINT`: the collector's OTLP http/protobuf URL, e.g. `http://otel-collector.observability:4318` (gRPC is not supported) |
