@@ -56,6 +56,7 @@ Privileged containers, host namespaces, hostPath volumes, host ports, extra capa
 
 /// Description shared by the typed workload update tools.
 pub const UPDATE_DESCRIPTION: &str = "Preferred over apply_manifest. Takes the same container and pod fields as the matching create tool, all optional; only the fields you give change (strategic merge: containers, env, ports, volumes and volume_mounts merge by name or key). \
+annotations are the object's own (metadata.annotations: keys given are added or replaced, other keys are kept, a null value removes a key, and the pod template is untouched); pod_annotations are the pod template's. \
 Container fields apply to `container` (default: the container named after the workload, or the only one). \
 The result is checked against the server's guardrails with a server-side dry run before it is written, so an update can't add a disallowed setting or modify a workload that already has one.";
 
@@ -149,6 +150,26 @@ impl WorkloadKind {
             self,
             WorkloadKind::Deployment | WorkloadKind::StatefulSet | WorkloadKind::DaemonSet
         )
+    }
+
+    /// The Kubernetes kind, for argument descriptions.
+    fn kind_name(self) -> &'static str {
+        match self {
+            WorkloadKind::Pod => "Pod",
+            WorkloadKind::Job => "Job",
+            WorkloadKind::CronJob => "CronJob",
+            WorkloadKind::Deployment => "Deployment",
+            WorkloadKind::StatefulSet => "StatefulSet",
+            WorkloadKind::DaemonSet => "DaemonSet",
+        }
+    }
+
+    /// Where `pod_annotations` go in the object.
+    fn pod_annotations_path(self) -> &'static str {
+        match self {
+            WorkloadKind::CronJob => "spec.jobTemplate.spec.template.metadata.annotations",
+            _ => "spec.template.metadata.annotations",
+        }
     }
 }
 
@@ -1436,6 +1457,35 @@ pub(crate) fn string_map(
     }
 }
 
+/// Like [`string_map`], but a `null` value is kept: in a strategic merge
+/// patch it removes that key. [`normalize_args`] only checks top-level
+/// argument names, so the nulls reach this function untouched.
+pub(crate) fn nullable_string_map(
+    args: &Value,
+    key: &str,
+) -> Result<Option<Map<String, Value>>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Object(map)) => map
+            .iter()
+            .map(|(k, v)| {
+                let value = match v {
+                    Value::Null => Value::Null,
+                    Value::Object(_) | Value::Array(_) => {
+                        return Err(format!("{key}.{k} must be a string, or null to remove it"))
+                    }
+                    scalar => Value::String(scalar_string(scalar, &format!("{key}.{k}"))?),
+                };
+                Ok((k.clone(), value))
+            })
+            .collect::<Result<Map<_, _>, String>>()
+            .map(Some),
+        Some(_) => Err(format!(
+            "{key} must be an object of string (or null) values"
+        )),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Pod spec assembly
 // ---------------------------------------------------------------------------
@@ -2041,6 +2091,33 @@ pub fn build_template_patch(args: &Value, target: Option<&str>) -> Result<Option
     })
 }
 
+/// Assemble a workload update tool's strategic merge patch: the tool's `spec`
+/// changes (including the pod template from [`build_template_patch`]) and the
+/// object's own `annotations`, which go to the top-level
+/// `metadata.annotations`, not the pod template's (that's `pod_annotations`).
+///
+/// The annotations merge into the existing ones: keys given are added or
+/// replaced, other keys are kept, and a `null` value removes its key. Returns
+/// `None` when the arguments change nothing.
+///
+/// Callers send the result through [`crate::policy::patch_checked`] as their
+/// only write, so annotations get the same dry run, policy check and
+/// `resourceVersion`-guarded write as every other field.
+pub fn build_update_patch(args: &Value, spec: Map<String, Value>) -> Result<Option<Value>, String> {
+    let mut patch = Map::new();
+    if let Some(annotations) = nullable_string_map(args, "annotations")? {
+        patch.insert("metadata".into(), json!({ "annotations": annotations }));
+    }
+    if !spec.is_empty() {
+        patch.insert("spec".into(), Value::Object(spec));
+    }
+    Ok(if patch.is_empty() {
+        None
+    } else {
+        Some(Value::Object(patch))
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Schemas
 // ---------------------------------------------------------------------------
@@ -2396,6 +2473,52 @@ fn string_map_schema(description: &str) -> Value {
     json!({ "type": "object", "description": description, "additionalProperties": { "type": "string" } })
 }
 
+/// `annotations` on a create tool: the object's own.
+fn object_annotations_description(kind: WorkloadKind) -> String {
+    match kind {
+        WorkloadKind::Pod => "Annotations on the Pod (metadata.annotations)".to_string(),
+        _ => format!(
+            "Annotations on the {} itself (metadata.annotations), not on its pods. For the pods' annotations use pod_annotations",
+            kind.kind_name()
+        ),
+    }
+}
+
+/// `pod_annotations` on a create tool.
+fn pod_annotations_description(kind: WorkloadKind) -> String {
+    format!(
+        "Annotations on the pod template ({}), which every pod gets (e.g. prometheus.io/scrape). For the {}'s own annotations use annotations",
+        kind.pod_annotations_path(),
+        kind.kind_name()
+    )
+}
+
+/// `annotations` on an update tool: the object's own, merged, and a `null`
+/// value removes a key (see [`build_update_patch`]).
+fn object_annotations_update_schema(kind: WorkloadKind) -> Value {
+    json!({
+        "type": "object",
+        "description": format!(
+            "Annotations on the {} itself (metadata.annotations), not on its pods. Merged into the existing ones: keys given are added or replaced, other keys are kept, and a null value removes that key. The pod template is untouched, so no pods are replaced. For the pods' annotations use pod_annotations",
+            kind.kind_name()
+        ),
+        "additionalProperties": { "type": ["string", "null"] }
+    })
+}
+
+/// `pod_annotations` on an update tool.
+fn pod_annotations_update_description(kind: WorkloadKind) -> String {
+    let effect = match kind {
+        WorkloadKind::CronJob => "Only Jobs created after the change get them.",
+        _ => "This changes the pod template, so it rolls out new pods, like an image change.",
+    };
+    format!(
+        "Annotations on the pod template ({}), merged into the existing ones: keys given are added or replaced. {effect} For the {}'s own annotations use annotations",
+        kind.pod_annotations_path(),
+        kind.kind_name()
+    )
+}
+
 /// Pod-level properties shared by every workload tool.
 fn pod_properties(kind: WorkloadKind) -> Map<String, Value> {
     let restart = match kind {
@@ -2451,7 +2574,7 @@ fn pod_properties(kind: WorkloadKind) -> Map<String, Value> {
         "host_ipc": { "type": "boolean", "description": "Gated: needs --allow-host-namespaces" },
         "security_context": pod_security_schema(),
         "labels": string_map_schema("Labels for the object and its pods (app and app.kubernetes.io/managed-by are set automatically)"),
-        "annotations": string_map_schema("Annotations for the object")
+        "annotations": string_map_schema(&object_annotations_description(kind))
     });
     let mut props = v.as_object().cloned().unwrap_or_default();
     if !restart.is_null() {
@@ -2460,7 +2583,7 @@ fn pod_properties(kind: WorkloadKind) -> Map<String, Value> {
     if kind != WorkloadKind::Pod {
         props.insert(
             "pod_annotations".into(),
-            string_map_schema("Annotations for the pod template (e.g. prometheus.io/scrape)"),
+            string_map_schema(&pod_annotations_description(kind)),
         );
     }
     if kind.has_app_selector() {
@@ -2500,17 +2623,19 @@ pub fn workload_schema(kind: WorkloadKind, extra: Value, required: &[&str]) -> V
 
 /// Input schema for a workload update tool: the same fields, all optional,
 /// plus `container` to pick the container the single-container fields change.
+/// `annotations` (the object's own) take `null` values, which remove a key.
 pub fn workload_update_schema(kind: WorkloadKind, extra: Value) -> Value {
     let mut schema = workload_schema(kind, extra, &["namespace", "name"]);
     if let Some(props) = schema["properties"].as_object_mut() {
-        for key in [
-            "labels",
-            "annotations",
-            "restart_policy",
-            "container_name",
-            "selector",
-        ] {
+        for key in ["labels", "restart_policy", "container_name", "selector"] {
             props.remove(key);
+        }
+        props.insert("annotations".into(), object_annotations_update_schema(kind));
+        if kind != WorkloadKind::Pod {
+            props.insert(
+                "pod_annotations".into(),
+                string_map_schema(&pod_annotations_update_description(kind)),
+            );
         }
         props.insert(
             "container".into(),

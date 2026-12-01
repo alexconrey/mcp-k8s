@@ -62,7 +62,7 @@ Example:
 
 ### update_statefulset
 
-Update (patch) an existing StatefulSet: `replicas`, `update_strategy`, `persistent_volume_claim_retention_policy`, `min_ready_seconds`, `revision_history_limit`, and any pod template field (`image`, `env`, `resources`, probes, …). `container` picks the target container. The result is dry-run and checked against the guardrails before it is written (see [Updates](./pod-template.md#updates)).
+Update (patch) an existing StatefulSet: `replicas`, `update_strategy`, `persistent_volume_claim_retention_policy`, `min_ready_seconds`, `revision_history_limit`, its own `annotations`, and any pod template field (`image`, `env`, `resources`, probes, …). `container` picks the target container. The result is dry-run and checked against the guardrails before it is written (see [Updates](./pod-template.md#updates)).
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
@@ -70,6 +70,7 @@ Update (patch) an existing StatefulSet: `replicas`, `update_strategy`, `persiste
 | `name` | string | Yes | StatefulSet name |
 | `image` | string | No | New container image |
 | `replicas` | integer | No | New replica count |
+| `annotations` | object | No | The StatefulSet's own annotations (`metadata.annotations`), merged; a `null` value removes a key. Not the pods' (`pod_annotations`) |
 | *other fields* | | No | As above |
 
 ### delete_statefulset
@@ -121,13 +122,14 @@ Node agents often need `hostPath`, `hostNetwork` or privileged mode. Those are r
 
 ### update_daemonset
 
-Patch a DaemonSet: `update_strategy`, `min_ready_seconds`, `revision_history_limit`, and any pod template field. The result is dry-run and checked against the guardrails, so an image change on an existing privileged DaemonSet is refused unless the operator allows privileged workloads.
+Patch a DaemonSet: `update_strategy`, `min_ready_seconds`, `revision_history_limit`, its own `annotations`, and any pod template field. The result is dry-run and checked against the guardrails, so an image change on an existing privileged DaemonSet is refused unless the operator allows privileged workloads.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `namespace` | string | Yes | Kubernetes namespace |
 | `name` | string | Yes | DaemonSet name |
 | `image` | string | No | New container image |
+| `annotations` | object | No | The DaemonSet's own annotations (`metadata.annotations`), merged; a `null` value removes a key. Not the pods' (`pod_annotations`) |
 | *other fields* | | No | As above |
 
 ### delete_daemonset
@@ -181,7 +183,7 @@ Create a CronJob. It takes the [pod template arguments](./pod-template.md) (`res
 
 ### update_cronjob
 
-Update (patch) an existing CronJob: `schedule`, `suspend`, `time_zone`, `concurrency_policy`, history limits, job settings, and any pod template field (`image`, `env`, …). The result is dry-run and checked against the guardrails before it is written.
+Update (patch) an existing CronJob: `schedule`, `suspend`, `time_zone`, `concurrency_policy`, history limits, job settings, its own `annotations`, and any pod template field (`image`, `env`, …). The result is dry-run and checked against the guardrails before it is written.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
@@ -190,6 +192,7 @@ Update (patch) an existing CronJob: `schedule`, `suspend`, `time_zone`, `concurr
 | `schedule` | string | No | New cron schedule expression |
 | `suspend` | boolean | No | Whether to suspend the cronjob |
 | `image` | string | No | New container image |
+| `annotations` | object | No | The CronJob's own annotations (`metadata.annotations`), merged; a `null` value removes a key. Not the pods' (`pod_annotations`) |
 | *other fields* | | No | As above |
 
 ### delete_cronjob

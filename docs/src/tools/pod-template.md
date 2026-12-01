@@ -60,8 +60,8 @@ For several containers, use `containers`: a list of container objects, each with
 | `host_network`, `host_pid`, `host_ipc` | boolean | [Gated](#guardrails). |
 | `restart_policy` | string | `create_pod`: `Never` (default), `OnFailure`, `Always`. Jobs and CronJobs: `Never` or `OnFailure`; the default is `Never` for Jobs and `OnFailure` for CronJobs. |
 | `labels` | object | Applied to the object and its pods. `app: <name>` and `app.kubernetes.io/managed-by: mcp-k8s` are added. |
-| `annotations` | object | Object annotations (for `create_pod`, the pod's). |
-| `pod_annotations` | object | Pod template annotations. Every workload tool except `create_pod`. |
+| `annotations` | object | The object's own annotations (`metadata.annotations`): the Deployment's, StatefulSet's and so on, not its pods'. For `create_pod`, the pod's. |
+| `pod_annotations` | object | Pod template annotations (`spec.template.metadata.annotations`; for CronJobs, `spec.jobTemplate.spec.template.metadata.annotations`), which every pod gets. Every workload tool except `create_pod`. |
 | `selector` | object | Deployment, StatefulSet and DaemonSet only. Pod selector labels, added to the pod labels. Default: `{app: <name>}`. |
 
 ## Security context and secure defaults
@@ -101,7 +101,9 @@ The fields are still part of the schema, so when an operator enables a rule (for
 `update_deployment`, `update_statefulset`, `update_daemonset` and `update_cronjob` take the same fields. Only the fields you give change; the server applies a strategic merge patch:
 
 - containers, `env`, `ports`, `volumes` and `volume_mounts` merge by name or key;
-- `tolerations` and similar lists are replaced.
+- `tolerations` and similar lists are replaced;
+- `annotations`, the object's own (`metadata.annotations`), merge: keys given are added or replaced, other keys are kept, and a `null` value removes that key. They don't change the pod template, so no pods are replaced. An update can set `annotations` alone;
+- `pod_annotations` merge into the pod template's annotations. That's a pod template change, so it rolls out new pods like an image change (for a CronJob, only Jobs created afterwards get them).
 
 Container fields go to `container` (by default, the container named after the workload, or the only container). The top-level `security_context` splits as on create: pod fields to the pod, container fields to that container. No defaults are added on update.
 

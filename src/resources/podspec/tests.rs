@@ -1058,6 +1058,66 @@ fn update_patch_is_none_when_nothing_changes() {
     assert!(!touches_container(
         &json!({ "security_context": { "fs_group": 1 }, "replicas": 2 })
     ));
+    assert!(!touches_container(&json!({ "annotations": { "a": "1" } })));
+}
+
+#[test]
+fn update_patch_puts_object_annotations_under_top_level_metadata() {
+    // The object's own annotations go to the top-level metadata, next to the
+    // spec; pod_annotations stay in the pod template. Only the given keys
+    // are sent (the strategic merge patch merges them into the existing
+    // ones), with null kept so the API server removes that key.
+    let args = json!({
+        "annotations": { "example.com/opt-in": "true", "example.com/stale": null, "example.com/count": 3 },
+        "pod_annotations": { "prometheus.io/scrape": "true" },
+        "replicas": 2
+    });
+    let mut spec = Map::new();
+    spec.insert("replicas".into(), json!(2));
+    spec.insert(
+        "template".into(),
+        build_template_patch(&args, None).unwrap().unwrap(),
+    );
+    let patch = build_update_patch(&args, spec).unwrap().unwrap();
+    assert_eq!(
+        patch,
+        json!({
+            "metadata": { "annotations": { "example.com/opt-in": "true", "example.com/stale": null, "example.com/count": "3" } },
+            "spec": {
+                "replicas": 2,
+                "template": { "metadata": { "annotations": { "prometheus.io/scrape": "true" } } }
+            }
+        })
+    );
+}
+
+#[test]
+fn update_patch_with_only_annotations_has_no_spec() {
+    let patch = build_update_patch(
+        &json!({ "annotations": { "a": "1", "b": null } }),
+        Map::new(),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        patch,
+        json!({ "metadata": { "annotations": { "a": "1", "b": null } } })
+    );
+    // No annotations (or a null map) and no spec change: nothing to send.
+    assert!(build_update_patch(&json!({}), Map::new())
+        .unwrap()
+        .is_none());
+    assert!(
+        build_update_patch(&json!({ "annotations": null }), Map::new())
+            .unwrap()
+            .is_none()
+    );
+    // Values are strings (numbers and booleans are rendered) or null.
+    let e =
+        build_update_patch(&json!({ "annotations": { "a": { "b": 1 } } }), Map::new()).unwrap_err();
+    assert!(e.contains("annotations.a") && e.contains("null"), "{e}");
+    let e = build_update_patch(&json!({ "annotations": ["a"] }), Map::new()).unwrap_err();
+    assert!(e.contains("annotations must be an object"), "{e}");
 }
 
 #[test]
@@ -1152,13 +1212,7 @@ fn update_schemas_drop_creation_only_fields() {
     let schema = workload_update_schema(WorkloadKind::Deployment, json!({}));
     let props = schema["properties"].as_object().unwrap();
     assert!(props.contains_key("container"));
-    for key in [
-        "labels",
-        "annotations",
-        "restart_policy",
-        "container_name",
-        "selector",
-    ] {
+    for key in ["labels", "restart_policy", "container_name", "selector"] {
         assert!(!props.contains_key(key), "{key}");
     }
     assert_eq!(schema["required"], json!(["namespace", "name"]));
@@ -1166,6 +1220,84 @@ fn update_schemas_drop_creation_only_fields() {
     assert!(create["properties"].get("selector").is_some());
     let pod = workload_schema(WorkloadKind::Pod, json!({}), &["namespace", "name"]);
     assert!(pod["properties"].get("selector").is_none());
+}
+
+#[test]
+fn update_schemas_take_the_objects_own_annotations_with_null_values() {
+    for kind in [
+        WorkloadKind::Deployment,
+        WorkloadKind::StatefulSet,
+        WorkloadKind::DaemonSet,
+        WorkloadKind::CronJob,
+    ] {
+        let schema = workload_update_schema(kind, json!({}));
+        let props = &schema["properties"];
+        let annotations = &props["annotations"];
+        assert_eq!(annotations["type"], "object", "{kind:?}");
+        assert_eq!(
+            annotations["additionalProperties"]["type"],
+            json!(["string", "null"]),
+            "{kind:?}"
+        );
+        let own = annotations["description"].as_str().unwrap();
+        assert!(
+            own.contains(&format!(
+                "on the {} itself (metadata.annotations), not on its pods",
+                kind.kind_name()
+            )),
+            "{own}"
+        );
+        assert!(own.contains("other keys are kept"), "{own}");
+        assert!(own.contains("a null value removes that key"), "{own}");
+        let pods = props["pod_annotations"]["description"].as_str().unwrap();
+        assert!(
+            pods.contains(&format!(
+                "on the pod template ({})",
+                kind.pod_annotations_path()
+            )),
+            "{pods}"
+        );
+        assert!(pods.contains("use annotations"), "{pods}");
+        // normalize_args checks top-level names only, so the nulls survive.
+        let args = normalize_args(
+            &json!({ "namespace": "a", "name": "b", "annotations": { "x": "1", "y": null } }),
+            &schema,
+        )
+        .unwrap();
+        assert_eq!(args["annotations"], json!({ "x": "1", "y": null }));
+    }
+    let deployment = workload_update_schema(WorkloadKind::Deployment, json!({}));
+    assert!(deployment["properties"]["pod_annotations"]["description"]
+        .as_str()
+        .unwrap()
+        .contains("rolls out new pods"));
+}
+
+#[test]
+fn create_schemas_say_which_object_annotations_go_on() {
+    for kind in ALL_KINDS {
+        let schema = workload_schema(kind, json!({}), &["namespace", "name"]);
+        let props = &schema["properties"];
+        let own = props["annotations"]["description"].as_str().unwrap();
+        assert!(own.contains("(metadata.annotations)"), "{kind:?}: {own}");
+        assert_eq!(
+            props["annotations"]["additionalProperties"]["type"], "string",
+            "create takes no nulls"
+        );
+        if kind == WorkloadKind::Pod {
+            continue;
+        }
+        assert!(
+            own.contains(&format!("{} itself", kind.kind_name()))
+                && own.contains("not on its pods"),
+            "{kind:?}: {own}"
+        );
+        let pods = props["pod_annotations"]["description"].as_str().unwrap();
+        assert!(
+            pods.contains(kind.pod_annotations_path()),
+            "{kind:?}: {pods}"
+        );
+    }
 }
 
 #[test]

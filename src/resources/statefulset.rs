@@ -458,7 +458,7 @@ pub fn tool_definitions() -> Vec<serde_json::Value> {
         serde_json::json!({
             "name": "update_statefulset",
             "description": format!(
-                "Update (patch) an existing StatefulSet: replicas, update_strategy, retention policy, and any container or pod field. {}",
+                "Update (patch) an existing StatefulSet: replicas, update_strategy, retention policy, the StatefulSet's own annotations, and any container or pod field. {}",
                 podspec::UPDATE_DESCRIPTION
             ),
             "inputSchema": update_statefulset_schema()
@@ -640,17 +640,18 @@ async fn update_statefulset(
     if let Some(template) = podspec::build_template_patch(&args, target.as_deref())? {
         spec.insert("template".into(), template);
     }
-    if spec.is_empty() {
+    let Some(patch) = podspec::build_update_patch(&args, spec)? else {
         return Err(
-            "Nothing to update: give at least one field, e.g. image or replicas".to_string(),
+            "Nothing to update: give at least one field, e.g. image, replicas or annotations"
+                .to_string(),
         );
-    }
+    };
 
     let patched = crate::policy::patch_checked(
         client,
         &sts_api,
         name,
-        json!({ "spec": spec }),
+        patch,
         PatchKind::Strategic,
         Source::Typed,
     )

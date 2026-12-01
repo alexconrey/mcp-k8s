@@ -58,7 +58,7 @@ pub fn tool_definitions() -> Vec<serde_json::Value> {
         serde_json::json!({
             "name": "update_cronjob",
             "description": format!(
-                "Update (patch) an existing CronJob: schedule, suspend, time_zone, concurrency_policy, history limits, job settings, and the pod template. {}",
+                "Update (patch) an existing CronJob: schedule, suspend, time_zone, concurrency_policy, history limits, job settings, the CronJob's own annotations, and the pod template. {}",
                 podspec::UPDATE_DESCRIPTION
             ),
             "inputSchema": update_cronjob_schema()
@@ -330,15 +330,15 @@ async fn update_cronjob(client: &K8sClient, args: &serde_json::Value) -> Result<
     if !job_spec.is_empty() {
         spec.insert("jobTemplate".to_string(), json!({ "spec": job_spec }));
     }
-    if spec.is_empty() {
-        return Err("Nothing to update: give at least one CronJob, job or pod template field (e.g. schedule, suspend, image)".to_string());
-    }
+    let Some(patch) = podspec::build_update_patch(&args, spec)? else {
+        return Err("Nothing to update: give at least one CronJob, job or pod template field (e.g. schedule, suspend, image), or annotations".to_string());
+    };
 
     let patched = crate::policy::patch_checked(
         client,
         &cj_api,
         name,
-        json!({ "spec": spec }),
+        patch,
         PatchKind::Strategic,
         Source::Typed,
     )

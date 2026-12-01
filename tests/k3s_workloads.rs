@@ -215,6 +215,7 @@ async fn k3s_typed_workload_tools() {
             "strategy": { "type": "RollingUpdate", "max_surge": 1, "max_unavailable": 0 },
             "revision_history_limit": 3,
             "pod_annotations": { "example.com/scrape": "true" },
+            "annotations": { "example.com/owner": "team-a", "example.com/stale": "yes" },
             "labels": { "tier": "frontend" }
         }),
     )
@@ -285,6 +286,49 @@ async fn k3s_typed_workload_tools() {
         "affinity terms must reach the API: {terms}"
     );
 
+    // The Deployment's own annotations, alone: merged (null removes a key)
+    // and the pod template untouched.
+    let before = get_json(&client, "apps/v1", "Deployment", ns, "web").await;
+    ok(
+        &client,
+        "update_deployment",
+        json!({ "namespace": ns, "name": "web", "annotations": { "example.com/opt-in": "true", "example.com/stale": null } }),
+    )
+    .await;
+    let raw = get_json(&client, "apps/v1", "Deployment", ns, "web").await;
+    let own = &raw["metadata"]["annotations"];
+    assert_eq!(own["example.com/opt-in"], "true", "{own}");
+    assert_eq!(
+        own["example.com/owner"], "team-a",
+        "other keys are kept: {own}"
+    );
+    assert!(
+        own.get("example.com/stale").is_none(),
+        "null removes the key: {own}"
+    );
+    assert_eq!(
+        raw["spec"]["template"], before["spec"]["template"],
+        "no pod template change, so no rollout"
+    );
+    // update_deployment_annotations changes the pod template's annotations,
+    // merged as well, and leaves the Deployment's own alone.
+    ok(
+        &client,
+        "update_deployment_annotations",
+        json!({ "namespace": ns, "name": "web", "annotations": { "example.com/team": "a" } }),
+    )
+    .await;
+    let raw = get_json(&client, "apps/v1", "Deployment", ns, "web").await;
+    let pods = &raw["spec"]["template"]["metadata"]["annotations"];
+    assert_eq!(pods["example.com/team"], "a", "{pods}");
+    assert_eq!(
+        pods["example.com/scrape"], "true",
+        "merged, not replaced: {pods}"
+    );
+    assert!(raw["metadata"]["annotations"]
+        .get("example.com/team")
+        .is_none());
+
     // Job: indexed, TTL, deadline; it completes.
     ok(
         &client,
@@ -325,9 +369,13 @@ async fn k3s_typed_workload_tools() {
         raw["spec"]["jobTemplate"]["spec"].get("suspend").is_none(),
         "suspend belongs to the CronJob"
     );
-    ok(&client, "update_cronjob", json!({ "namespace": ns, "name": "nightly", "schedule": "0 4 * * *", "image": BUSYBOX_NEXT })).await;
+    ok(&client, "update_cronjob", json!({ "namespace": ns, "name": "nightly", "schedule": "0 4 * * *", "image": BUSYBOX_NEXT, "annotations": { "example.com/owner": "team-a" } })).await;
     let raw = get_json(&client, "batch/v1", "CronJob", ns, "nightly").await;
     assert_eq!(raw["spec"]["schedule"], "0 4 * * *");
+    assert_eq!(
+        raw["metadata"]["annotations"]["example.com/owner"],
+        "team-a"
+    );
     assert_eq!(
         raw["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["image"],
         BUSYBOX_NEXT
@@ -371,9 +419,15 @@ async fn k3s_typed_workload_tools() {
     ok(
         &client,
         "update_statefulset",
-        json!({ "namespace": ns, "name": "db", "replicas": 2 }),
+        json!({ "namespace": ns, "name": "db", "replicas": 2, "annotations": { "example.com/owner": "team-a" } }),
     )
     .await;
+    let raw = get_json(&client, "apps/v1", "StatefulSet", ns, "db").await;
+    assert_eq!(raw["spec"]["replicas"], 2);
+    assert_eq!(
+        raw["metadata"]["annotations"]["example.com/owner"],
+        "team-a"
+    );
 
     // DaemonSet with an update strategy.
     ok(
@@ -385,11 +439,15 @@ async fn k3s_typed_workload_tools() {
     ok(
         &client,
         "update_daemonset",
-        json!({ "namespace": ns, "name": "agent", "update_strategy": { "type": "OnDelete" } }),
+        json!({ "namespace": ns, "name": "agent", "update_strategy": { "type": "OnDelete" }, "annotations": { "example.com/owner": "team-a" } }),
     )
     .await;
     let raw = get_json(&client, "apps/v1", "DaemonSet", ns, "agent").await;
     assert_eq!(raw["spec"]["updateStrategy"]["type"], "OnDelete");
+    assert_eq!(
+        raw["metadata"]["annotations"]["example.com/owner"],
+        "team-a"
+    );
     assert!(raw["spec"]["updateStrategy"].get("rollingUpdate").is_none());
 
     // Pod with the old minimal arguments.
