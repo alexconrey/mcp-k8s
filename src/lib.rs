@@ -7,6 +7,7 @@ pub mod mcp;
 pub mod permissions;
 pub mod policy;
 pub mod resources;
+pub mod skills;
 pub mod telemetry;
 pub mod types;
 

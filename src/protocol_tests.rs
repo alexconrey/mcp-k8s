@@ -18,6 +18,7 @@ const LATEST: &str = "2026-07-28";
 /// A cluster that serves `GET /api/v1/namespaces`, core v1 discovery,
 /// the pod `default/web`, a 500 for `default/broken`, and 404 otherwise.
 async fn cluster(namespaces: Vec<String>) -> ClusterManager {
+    init_test_tracing();
     let (svc, mut handle) = tower_test::mock::pair::<HttpRequest<Body>, HttpResponse<Body>>();
     tokio::spawn(async move {
         while let Some((req, send)) = handle.next_request().await {
@@ -134,9 +135,15 @@ async fn discover_example() {
     );
     assert_eq!(
         result["capabilities"],
-        json!({"tools": {}, "resources": {}, "prompts": {}, "extensions": {}})
+        json!({"tools": {}, "resources": {}, "prompts": {}, "extensions": {
+            "io.modelcontextprotocol/skills": {"directoryRead": true}
+        }})
     );
     assert_eq!(result["instructions"], mcp_k8s::mcp::SERVER_INSTRUCTIONS);
+    // Without extensions, the extensions object is still there.
+    let bare = Server::new(cluster(vec![]).await, Extensions::new());
+    let resp = response(&bare, modern(json!(2), "server/discover", json!({}))).await;
+    assert_eq!(resp["result"]["capabilities"]["extensions"], json!({}));
 }
 
 #[tokio::test]
@@ -170,8 +177,21 @@ async fn cacheable_list_examples() {
 #[tokio::test]
 async fn uri_templates_are_listed_as_templates() {
     let server = server().await;
+    // resources/list has the skills' SKILL.md files, not the k8s:// templates.
     let resp = response(&server, modern(json!(1), "resources/list", json!({}))).await;
-    assert_eq!(resp["result"]["resources"], json!([]));
+    let uris: Vec<&str> = resp["result"]["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["uri"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        uris,
+        [
+            "skill://safe-rollout/SKILL.md",
+            "skill://troubleshoot-workload/SKILL.md"
+        ]
+    );
     let resp = response(
         &server,
         modern(json!(2), "resources/templates/list", json!({})),
@@ -925,6 +945,10 @@ impl Extension for Echo {
         json!({"loud": true})
     }
 
+    fn resources(&self) -> Vec<Value> {
+        vec![json!({"uri": "echo://a", "name": "a"})]
+    }
+
     fn handle<'a>(
         &'a self,
         request: ExtensionRequest<'a>,
@@ -959,18 +983,17 @@ async fn extensions_plug_into_dispatch_and_capabilities() {
         resp["result"]["capabilities"]["extensions"],
         json!({"com.example/echo": {"loud": true}})
     );
+    // Extensions are 2026-07-28 only: initialize declares none.
     let resp = response(
         &server,
         json!({"jsonrpc": "2.0", "id": 2, "method": "initialize",
                "params": {"protocolVersion": "2025-11-25", "capabilities": {}}}),
     )
     .await;
-    assert_eq!(
-        resp["result"]["capabilities"]["extensions"],
-        json!({"com.example/echo": {"loud": true}})
-    );
+    assert!(resp["result"]["capabilities"].get("extensions").is_none());
 
-    // Extension methods on both revisions, with the revision's envelope.
+    // Extension methods get the 2026-07-28 envelope, and 2025-11-25 doesn't
+    // see them.
     let resp = response(&server, modern(json!(3), "echo/list", json!({}))).await;
     assert_complete(&resp["result"]);
     assert_cache(&resp["result"], 60_000, "public");
@@ -980,7 +1003,20 @@ async fn extensions_plug_into_dispatch_and_capabilities() {
         json!({"jsonrpc": "2.0", "id": 4, "method": "echo/list"}),
     )
     .await;
-    assert_eq!(resp["result"], json!({"echoes": [], "modern": false}));
+    assert_eq!(resp["error"]["code"], -32601);
+    let resp = response(
+        &server,
+        json!({"jsonrpc": "2.0", "id": 4, "method": "resources/read", "params": {"uri": "echo://a"}}),
+    )
+    .await;
+    assert_eq!(resp["error"]["code"], -32000);
+
+    // Their resources are listed.
+    let resp = response(&server, modern(json!(9), "resources/list", json!({}))).await;
+    assert_eq!(
+        resp["result"]["resources"],
+        json!([{"uri": "echo://a", "name": "a"}])
+    );
 
     // resources/read of the extension's URIs.
     let resp = response(
@@ -1006,4 +1042,176 @@ async fn extensions_plug_into_dispatch_and_capabilities() {
     // Unknown methods still 404.
     let reply = call(&server, modern(json!(8), "echo/missing", json!({}))).await;
     assert_eq!(reply.status, StatusCode::NOT_FOUND);
+}
+
+// --- Skills (the bundled skills, served as an extension) ------------------
+
+fn sha256(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let hex: String = Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("sha256:{hex}")
+}
+
+/// The Skills extension's example flow over the server's 2026-07-28 path:
+/// discover the extension, list the skills, load and verify a `SKILL.md`,
+/// browse a directory, read a supporting file, refresh with `skills/get`.
+#[tokio::test]
+async fn skills_over_2026_07_28_end_to_end() {
+    let server = server().await;
+    let ok = |resp: Value, id: u64| -> Value {
+        assert_eq!(resp["id"], id, "{resp}");
+        assert!(resp.get("error").is_none(), "{resp}");
+        let result = resp["result"].clone();
+        assert_complete(&result);
+        assert_cache(&result, 300_000, "public");
+        result
+    };
+
+    // server/discover declares the extension and the resources capability.
+    let discover = ok(
+        response(&server, modern(json!(1), "server/discover", json!({}))).await,
+        1,
+    );
+    assert_eq!(
+        discover["capabilities"]["extensions"]["io.modelcontextprotocol/skills"],
+        json!({"directoryRead": true})
+    );
+    assert!(discover["capabilities"]["resources"].is_object());
+
+    // skills/list: complete entries with manifests.
+    let list = ok(
+        response(&server, modern(json!(2), "skills/list", json!({}))).await,
+        2,
+    );
+    let entries = list["skills"].as_array().unwrap();
+    assert_eq!(entries.len(), mcp_k8s::skills::bundled_names().len());
+    let entry = entries
+        .iter()
+        .find(|e| e["frontmatter"]["name"] == "troubleshoot-workload")
+        .unwrap()
+        .clone();
+    assert_eq!(entry["uri"], "skill://troubleshoot-workload/SKILL.md");
+    let manifest: std::collections::BTreeMap<String, (String, u64)> = entry["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["uri"].as_str().unwrap().to_string(),
+                (
+                    r["digest"].as_str().unwrap().to_string(),
+                    r["size"].as_u64().unwrap(),
+                ),
+            )
+        })
+        .collect();
+    let verify = |uri: &str, text: &str| {
+        let (digest, size) = &manifest[uri];
+        assert_eq!(text.len() as u64, *size, "{uri}");
+        assert_eq!(&sha256(text.as_bytes()), digest, "{uri}");
+    };
+
+    // Load: resources/read of SKILL.md, verified against the manifest.
+    let read = ok(
+        response(
+            &server,
+            modern(json!(3), "resources/read", json!({"uri": entry["uri"]})),
+        )
+        .await,
+        3,
+    );
+    assert_eq!(read["contents"][0]["mimeType"], "text/markdown");
+    verify(
+        entry["uri"].as_str().unwrap(),
+        read["contents"][0]["text"].as_str().unwrap(),
+    );
+
+    // Browse references/, and read and verify each supporting file.
+    let references = ok(
+        response(
+            &server,
+            modern(
+                json!(4),
+                "resources/directory/read",
+                json!({"uri": "skill://troubleshoot-workload/references"}),
+            ),
+        )
+        .await,
+        4,
+    );
+    let children = references["resources"].as_array().unwrap();
+    assert!(!children.is_empty());
+    for child in children {
+        let uri = child["uri"].as_str().unwrap();
+        let read = ok(
+            response(
+                &server,
+                modern(json!(5), "resources/read", json!({"uri": uri})),
+            )
+            .await,
+            5,
+        );
+        verify(uri, read["contents"][0]["text"].as_str().unwrap());
+    }
+
+    // Refresh: skills/get returns the same entry.
+    let got = ok(
+        response(
+            &server,
+            modern(json!(6), "skills/get", json!({"uri": entry["uri"]})),
+        )
+        .await,
+        6,
+    );
+    assert_eq!(got["skill"], entry);
+
+    // Errors are invalid params, with the URI, in the body (HTTP 200).
+    for (method, uri) in [
+        ("skills/get", "skill://no-such-skill/SKILL.md"),
+        ("resources/read", "skill://safe-rollout/missing.md"),
+    ] {
+        let reply = call(&server, modern(json!(7), method, json!({"uri": uri}))).await;
+        assert_eq!(reply.status, StatusCode::OK, "{method}");
+        let error = reply.response.unwrap().error.unwrap();
+        assert_eq!(error.code, -32602, "{method}");
+        assert_eq!(error.data, Some(json!({"uri": uri})), "{method}");
+    }
+
+    // 2025-11-25 clients don't get the extension.
+    let resp = response(
+        &server,
+        json!({"jsonrpc": "2.0", "id": 8, "method": "skills/list"}),
+    )
+    .await;
+    assert_eq!(resp["error"]["code"], -32601);
+}
+
+#[tokio::test]
+async fn skills_over_streamable_http() {
+    let router = router(server().await).await;
+    // resources/read of a skill file carries Mcp-Name like any other read.
+    let body = modern(
+        json!(1),
+        "resources/read",
+        json!({"uri": "skill://safe-rollout/SKILL.md"}),
+    );
+    let (status, _, resp) = send(&router, "/mcp", &body, &standard_headers(&body)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(resp.unwrap()["result"]["contents"][0]["text"]
+        .as_str()
+        .unwrap()
+        .starts_with("---\nname: safe-rollout"));
+    let mut headers = standard_headers(&body);
+    headers.retain(|(name, _)| name != "Mcp-Name");
+    let (status, _, resp) = send(&router, "/mcp", &body, &headers).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(resp.unwrap()["error"]["code"], -32020);
+    // skills/list needs no Mcp-Name.
+    let body = modern(json!(2), "skills/list", json!({}));
+    let (status, _, resp) = send(&router, "/mcp", &body, &standard_headers(&body)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(resp.unwrap()["result"]["skills"].is_array());
 }

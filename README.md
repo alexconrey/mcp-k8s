@@ -17,6 +17,7 @@ endpoint for in-cluster deployment.
 - **CRD discovery**: full CRUD lifecycle for any installed CRD via dynamic API discovery
 - **Watch/subscribe**: `watch_resource` tool observes resource changes over a time window
 - **MCP resources and prompts**: `resources/read` for direct `k8s://` URI access (templates in `resources/templates/list` on 2026-07-28), built-in diagnostic prompts
+- **Agent Skills**: two bundled playbooks, `troubleshoot-workload` and `safe-rollout`, served to 2026-07-28 clients with the MCP Skills extension (`skills/list`, `skills/get`, `skill://` reads, SHA-256 manifests), and a skills engine in the library so embedders can serve them and their own ([Skills](#skills))
 - **OpenTelemetry**: one SERVER span per MCP request, the `mcp.server.operation.duration` histogram and logs over OTLP (http/protobuf), named after the OpenTelemetry MCP conventions, with tool arguments redacted to an allowlist ([Telemetry](#telemetry))
 - **Prometheus metrics**: `GET /metrics` endpoint with request counts and tool call latency histograms
 - **Bearer token auth, TLS and browser protections**: `--auth-token`/`--auth-token-file` for HTTP authentication, `--tls-cert`/`--tls-key` for HTTPS, a `Host` allowlist against DNS rebinding, and no CORS or cross-site writes unless allowlisted
@@ -69,9 +70,10 @@ same stdio process and the same `POST /mcp` endpoint, deciding per request:
   `resources/read`, the `-32020`/`-32021`/`-32022` error codes, resource not
   found as `-32602`, and on HTTP the `MCP-Protocol-Version`, `Mcp-Method` and
   `Mcp-Name` header checks (`400` on a mismatch, `404` for an unknown method).
-  No `Mcp-Session-Id`, no `ping`, `logging/setLevel` or resource
-  subscriptions, and no `subscriptions/listen` (the server emits no change
-  notifications).
+  The [Skills](#skills) extension serves the bundled skills (`skills/list`,
+  `skills/get`, `skill://` reads, `resources/directory/read`). No
+  `Mcp-Session-Id`, no `ping`, `logging/setLevel` or resource subscriptions,
+  and no `subscriptions/listen` (the server emits no change notifications).
 - `initialize` and everything else is a **2025-11-25** request, served
   exactly as before.
 
@@ -121,6 +123,29 @@ otherwise the tool returns the API server's 404.
 | **CRDs** | `list_crds`, `get_crd`, `list_custom_resources`, `get_custom_resource`, `create_custom_resource`, `update_custom_resource`, `delete_custom_resource` |
 | **Watch** | `watch_resource` (observe ADDED/MODIFIED/DELETED events over a time window) |
 | **Cluster Mgmt** | `list_clusters`, `switch_cluster`, `get_active_cluster` (multi-context switching) |
+
+## Skills
+
+mcp-k8s ships [Agent Skills](https://agentskills.io/specification), playbooks
+an agent loads when a task calls for them, in the top-level [`skills/`](skills/)
+directory:
+
+- **`troubleshoot-workload`**: a read-only triage of a failing Deployment,
+  StatefulSet, DaemonSet, Job or Pod (`CrashLoopBackOff`, `ImagePullBackOff`,
+  `OOMKilled`, `Pending`, probe failures) that ends in a root cause, the
+  evidence and a proposed fix;
+- **`safe-rollout`**: changing an image or configuration with pre-flight
+  checks, a watched rollout, verification and a rollback on failure.
+
+They're served with the MCP
+[Skills extension](https://modelcontextprotocol.io/extensions/skills/overview)
+(`io.modelcontextprotocol/skills`), which is defined for protocol revision
+2026-07-28. The engine lives in the library (`mcp_k8s::skills`): a registry
+of the bundled skills and any an embedder adds, SHA-256 manifests, and
+handlers for `skills/list`, `skills/get`, `resources/read` of `skill://` URIs
+and `resources/directory/read`. The `mcp-k8s` server serves the bundled
+skills to clients on protocol 2026-07-28 (see [Protocol support](#protocol-support)).
+See [Skills](docs/src/skills.md).
 
 ## Security
 
@@ -352,6 +377,20 @@ let permissions = ActionPermissions::default().with_workload_policy(policy);
 
 `mcp_k8s::mcp::SERVER_INSTRUCTIONS` is the MCP `instructions` text the server sends. It steers agents to the typed tools, and embedding applications can include it in their own instructions.
 
+`mcp_k8s::skills::SkillRegistry` serves Agent Skills over the MCP Skills extension: the bundled skills, and your own from files in memory. See [Skills](docs/src/skills.md) for the API.
+
+```rust
+use mcp_k8s::skills::{Skill, SkillRegistry};
+
+let mut skills = SkillRegistry::new();
+skills.add_bundled("safe-rollout")?;
+skills.add(Skill::from_files("deploy-app", [("SKILL.md", include_str!("skills/deploy-app/SKILL.md"))])?)?;
+// As an MCP extension (mcp::Extension): Extensions::new().with(skills)
+// declares it in server/discover and routes its requests. Or by hand:
+// server/discover: skills.declare_capability(&mut capabilities)
+// dispatch: if let Some(outcome) = skills.handle(method, &params) { ... }
+```
+
 ### Serving both protocol revisions in an embedding application
 
 An application that runs its own MCP server can serve 2026-07-28 next to
@@ -451,7 +490,10 @@ and telemetry, including a canary test that runs every tool with marker values i
 all its string arguments and fails if one outside the allowlist reaches a span,
 metric or log. `tests/guardrails.rs` drives the tools against a mock API server
 to check that the typed tools reject policy violations before anything reaches
-the cluster, and that `apply_manifest` is off by default and raw when enabled. The binary's tests export the real
+the cluster, and that `apply_manifest` is off by default and raw when enabled. `tests/skills.rs` is the CI lint
+for the bundled skills (valid format, size limits, references, tool names that
+exist, manifests that match the bytes served) and runs the Skills extension
+through a JSON-RPC harness. The binary's tests export the real
 dispatch path into in-memory OpenTelemetry exporters. Never run a bare
 `cargo test -- --ignored`: other ignored tests load your kubeconfig. The k3s
 tests run against `rancher/k3s:v1.35.10-k3s1`;

@@ -29,19 +29,21 @@ the session.
 
 | Method | Result | Caching hints |
 |---|---|---|
-| `server/discover` | `supportedVersions` (`2026-07-28`, `2025-11-25`), `capabilities` (`tools`, `resources`, `prompts`, and an `extensions` object), `instructions` (the same text as `initialize`) | `ttlMs: 300000`, `public` |
+| `server/discover` | `supportedVersions` (`2026-07-28`, `2025-11-25`), `capabilities` (`tools`, `resources`, `prompts`, and `extensions` with `io.modelcontextprotocol/skills: {"directoryRead": true}`), `instructions` (the same text as `initialize`) | `ttlMs: 300000`, `public` |
 | `tools/list` | Every enabled tool, in a fixed order | `ttlMs: 300000`, `public` |
 | `tools/call` | As on 2025-11-25: tool failures and refusals are `isError` results | none (not cacheable) |
-| `resources/list` | Empty: the server has no fixed resources | `ttlMs: 300000`, `public` |
-| `resources/templates/list` | The twelve `k8s://` URI templates (`k8s://{namespace}/pods/{name}`, ...) | `ttlMs: 300000`, `public` |
-| `resources/read` | The object as JSON, Secret values redacted unless decoding is enabled | `ttlMs: 0`, `private` |
+| `resources/list` | The bundled skills' `SKILL.md` files (`skill://<name>/SKILL.md`) | `ttlMs: 300000`, `public` |
+| `resources/templates/list` | The twelve `k8s://` URI templates (`k8s://{namespace}/pods/{name}`, ...): they're templates, not resources | `ttlMs: 300000`, `public` |
+| `resources/read` | `k8s://` URIs: the object as JSON, Secret values redacted unless decoding is enabled. `skill://` URIs: the skill file | `k8s://`: `ttlMs: 0`, `private`; `skill://`: `ttlMs: 300000`, `public` |
 | `prompts/list`, `prompts/get` | The diagnostic prompts | `prompts/list`: `ttlMs: 300000`, `public` |
+| `skills/list`, `skills/get`, `resources/directory/read` | The [Skills](./skills.md) extension: the bundled skills' entries (frontmatter and SHA-256 manifests) and their directories | `ttlMs: 300000`, `public` |
 
 Every result has `resultType: "complete"` and the server's name and version
-under `_meta["io.modelcontextprotocol/serverInfo"]`. The lists and the
-discovery result only change when the server restarts with other settings,
-and they're the same for every caller, hence `public`. Kubernetes objects
-change all the time and may hold Secret data, hence `ttlMs: 0` and `private`.
+under `_meta["io.modelcontextprotocol/serverInfo"]`. The lists, the skills
+and the discovery result only change when the server restarts with other
+settings or another version, and they're the same for every caller, hence
+`public`. Kubernetes objects change all the time and may hold Secret data,
+hence `ttlMs: 0` and `private`.
 
 Not in this revision, so method not found (`-32601`, HTTP `404`):
 `initialize`, `ping`, `logging/setLevel`, `resources/subscribe` and
@@ -61,7 +63,8 @@ logs to the client (`notifications/message`), whatever
 | A missing, malformed or disagreeing `MCP-Protocol-Version`, `Mcp-Method` or `Mcp-Name` header | `-32020` `HeaderMismatch` | `400` |
 | Unknown method | `-32601` | `404` |
 | Unknown tool or prompt | `-32602` | `200` |
-| `resources/read` of a URI that names no resource: unknown scheme, unknown type, missing object | `-32602`, `message: "Resource not found"` or the reason, `data: {"uri": ...}` | `200` |
+| `resources/read` of a URI that names no resource: unknown scheme, unknown type, missing object or skill file | `-32602`, `message: "Resource not found"` or the reason, `data: {"uri": ...}` | `200` |
+| `skills/get` of an unknown skill, a bad `skills/list` cursor, `resources/directory/read` of a file | `-32602` (`data: {"uri": ...}` when the request named one) | `200` |
 | `resources/read` outside the namespace allowlist | `-32602`, `data: {"uri": ...}` | `200` |
 | `resources/read` that fails in the API server, or no active cluster | `-32603` | `200` |
 
@@ -110,13 +113,18 @@ their codes (`resources/read` failures are `-32000`), every HTTP response is
 
 ## Extensions
 
-Optional protocol extensions are declared under `capabilities.extensions`:
-in the `server/discover` result (always present, `{}` while there are none)
-and, once one is served, in the `initialize` result too. mcp-k8s serves no
-extension yet. Extensions plug into the dispatch through the library's
-`mcp::Extension` trait: one is offered every request the core methods don't
-serve and every `resources/read` of a URI that isn't `k8s://`, and its
-results get the same revision envelope as core results.
+Optional protocol extensions are declared under `capabilities.extensions` in
+the `server/discover` result. mcp-k8s serves one, the
+[Skills](./skills.md) extension (`io.modelcontextprotocol/skills`) with the
+bundled skills. Extensions are part of the protocol from 2026-07-28, so the
+server serves them on that revision only: the 2025-11-25 `initialize` result
+declares none, and their methods are method not found there.
+
+Extensions plug into the dispatch through the library's `mcp::Extension`
+trait (`SkillRegistry` implements it): one is offered every request the core
+methods don't serve and every `resources/read` of a URI that isn't `k8s://`,
+it adds its resources to `resources/list`, and its results get the same
+envelope as core results.
 
 ## For library users
 
@@ -128,7 +136,7 @@ both revisions with the library's helpers, all available without the
 |---|---|
 | `mcp::revision` | Version constants (`LATEST_PROTOCOL_VERSION`, `SUPPORTED_PROTOCOL_VERSIONS`, ...), the `_meta` keys (`META_PROTOCOL_VERSION`, `META_CLIENT_CAPABILITIES`, `META_SERVER_INFO`, ...), `classify_request` (which revision serves a request, or why it's rejected, with the HTTP status), `RequestMeta`, `complete_result` and `MethodResult` (the result envelope), `CacheHint`/`CacheScope`, `ServerCapabilities`, `DiscoverResult`, `Implementation` |
 | `mcp::streamable_http` | The header names, `mcp_name_field`, `decode_header_value`, and `status_for_error` (the HTTP status of a handler's JSON-RPC error) |
-| `mcp::extension` | `Extension`, `ExtensionRequest`, `Extensions` |
+| `mcp::extension` | `Extension`, `ExtensionRequest`, `Extensions`; `skills::SkillRegistry` is an `Extension` |
 | `mcp::JsonRpcError` | The error codes (`HEADER_MISMATCH`, `UNSUPPORTED_PROTOCOL_VERSION`, ...) and constructors (`header_mismatch`, `missing_required_client_capability`, `unsupported_protocol_version`, `resource_not_found`, ...) |
 
 The rustdoc of `mcp_k8s::mcp::revision` has a complete example; the

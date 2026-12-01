@@ -21,6 +21,7 @@
 - [RBAC & Auth](./tools/rbac.md)
 - [Cluster Resources](./tools/cluster.md)
 - [Generic Tools](./tools/generic.md)
+- [Skills](./skills.md)
 
 # Operations
 

@@ -14,6 +14,7 @@ mcp-k8s bridges the gap between AI assistants and Kubernetes clusters. It transl
 - **MCP protocol revisions 2026-07-28 and 2025-11-25** -- stateless per-request `_meta`, `server/discover` and caching hints for 2026-07-28 clients, the `initialize` handshake for 2025-11-25 clients ([Protocol Support](./protocol.md)).
 - **MCP resources** -- `resources/read` (and `resources/templates/list` on 2026-07-28) for direct resource access via `k8s://` URIs (pods, deployments, services, configmaps, secrets, statefulsets, daemonsets, jobs, cronjobs, ingresses, nodes, namespaces).
 - **MCP prompts** -- Built-in diagnostic prompts (`diagnose-pod`, `review-namespace-rbac`, `cluster-health-check`, `resource-usage-report`) that guide the AI through multi-step investigation workflows.
+- **Agent Skills** -- Two bundled playbooks, `troubleshoot-workload` and `safe-rollout`, and a skills engine in the library for the MCP Skills extension, so applications that embed mcp-k8s can serve them and their own. See [Skills](./skills.md).
 - **Prometheus metrics** -- `GET /metrics` endpoint exposing `mcp_requests_total`, `mcp_k8s_tool_calls_total`, and `mcp_k8s_tool_call_duration_seconds` with per-tool labels.
 - **Fine-grained permission controls** -- Global and per-resource flags to disable create, update, or delete operations. Read operations are always allowed. Disabled tools are filtered from `tools/list` responses and rejected in `tools/call`.
 - **Namespace allowlisting** -- Restrict tool operations to a set of allowed namespaces.
@@ -71,6 +72,7 @@ src/
 │   ├── definitions.rs  # MCP tool inputSchema definitions (filtered by permissions)
 │   ├── handlers.rs     # Tool dispatch (with permission checks)
 │   └── tests.rs        # MCP dispatch and permission filtering tests
+├── skills/             # Agent Skills over the MCP Skills extension (registry, manifests, handlers, lint)
 └── resources/
     ├── mod.rs           # Aggregates all resource modules (tool_definitions + handle_tool)
     ├── deployment.rs    # Deployment tools (CRUD, scale, restart, rollback)
@@ -95,11 +97,12 @@ mcp-k8s speaks MCP protocol revisions [2026-07-28](https://modelcontextprotocol.
 | `ping` | 2025-11-25 | Keepalive |
 | `tools/list` | both | Returns all available tool definitions (filtered by permissions) |
 | `tools/call` | both | Dispatches a tool call and returns the result |
-| `resources/list` | both | 2025-11-25: lists the `k8s://` URI templates; 2026-07-28: empty |
+| `resources/list` | both | 2025-11-25: lists the `k8s://` URI templates; 2026-07-28: lists the bundled skills' `SKILL.md` files |
 | `resources/templates/list` | 2026-07-28 | Lists the `k8s://` URI templates |
 | `resources/read` | both | Reads a specific Kubernetes resource by URI |
 | `prompts/list` | both | Lists available diagnostic prompts |
 | `prompts/get` | both | Returns prompt messages for a given prompt name |
+| `skills/list`, `skills/get`, `resources/directory/read` | 2026-07-28 | The [Skills](./skills.md) extension: the bundled skills |
 
 ## Next Steps
 

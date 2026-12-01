@@ -2,14 +2,20 @@
 //! ...), declared under `capabilities.extensions` and served next to the core
 //! methods.
 //!
-//! An [`Extension`] declares itself (identifier and settings) and handles its
-//! requests: its own methods (`skills/list`) and core requests for resources
-//! it owns (a `resources/read` of a `skill://` URI). A server keeps its
-//! extensions in an [`Extensions`] list, declares them in its
-//! [`ServerCapabilities`] with [`Extensions::declare`], and offers every
-//! request it doesn't serve itself to [`Extensions::handle`]. The result
-//! goes through the same revision envelope as a core result, so an extension
-//! only returns the result object and its caching hints.
+//! An [`Extension`] declares itself (identifier and settings), lists the
+//! resources it adds to `resources/list`, and handles its requests: its own
+//! methods (`skills/list`) and core requests for resources it owns (a
+//! `resources/read` of a `skill://` URI). A server keeps its extensions in an
+//! [`Extensions`] list, declares them in its [`ServerCapabilities`] with
+//! [`Extensions::declare`], and offers every request it doesn't serve itself
+//! to [`Extensions::handle`]. The result goes through the same revision
+//! envelope as a core result, so an extension only returns the result object
+//! and its caching hints. [`crate::skills::SkillRegistry`] is one.
+//!
+//! Extensions are part of the protocol from revision 2026-07-28. The
+//! `mcp-k8s` binary serves them on that revision only, so its 2025-11-25
+//! `initialize` result stays as it was; an embedder can also route
+//! 2025-11-25 requests to them (with [`ExtensionRequest::meta`] `None`).
 //!
 //! ```
 //! use futures::future::BoxFuture;
@@ -103,6 +109,13 @@ pub trait Extension: Send + Sync {
         Value::Object(Default::default())
     }
 
+    /// Resources this extension adds to `resources/list` (`Resource`
+    /// objects), e.g. the Skills extension's `SKILL.md` files. Defaults to
+    /// none.
+    fn resources(&self) -> Vec<Value> {
+        Vec::new()
+    }
+
     /// Handle `request` if this extension serves it, or return `None` to
     /// pass it on. Errors are JSON-RPC errors, e.g.
     /// [`JsonRpcError::resource_not_found`] for an unknown URI the extension
@@ -141,6 +154,11 @@ impl Extensions {
     /// Whether the list is empty.
     pub fn is_empty(&self) -> bool {
         self.list.is_empty()
+    }
+
+    /// Every extension's [`Extension::resources`], in order.
+    pub fn resources(&self) -> Vec<Value> {
+        self.list.iter().flat_map(|ext| ext.resources()).collect()
     }
 
     /// `capabilities` with every extension declared.

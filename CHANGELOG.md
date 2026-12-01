@@ -14,6 +14,35 @@ release workflow refuses a tag that doesn't match `Cargo.toml`,
 
 ### Added
 
+- **Agent Skills: the Skills extension engine in the library**
+  (`mcp_k8s::skills`), for the MCP Skills extension
+  (`io.modelcontextprotocol/skills`).
+  - `SkillRegistry` serves the skills bundled in the new top-level `skills/`
+    directory (embedded at build time by `build.rs`) and any an embedder adds
+    from in-memory files (`Skill::from_files`, `add`, `add_bundled`,
+    `remove`), with or without a path prefix.
+  - Skills are validated when built: frontmatter `name` and `description`, the
+    name equal to the directory name, relative paths without `..`, text files
+    only, at most 512 files and 16 MiB.
+  - Manifests carry the SHA-256 digest and size of the exact bytes served, and
+    the frontmatter is kept field for field.
+  - Pure handlers for `skills/list` (cursor pagination), `skills/get`,
+    `resources/read` of `skill://` URIs and `resources/directory/read`, with
+    `-32602` errors, plus `declare_capability` for `server/discover` and
+    `resources()` for `resources/list`.
+  - `skills::lint`: the checks CI runs on the bundled skills (common host size
+    limits, references, tool names that exist), for embedders' tests.
+  - The library now depends on `sha2` (its dependencies were already in the
+    graph) and uses `serde-saphyr`, already in the graph through kube.
+  - The `mcp-k8s` server serves the skills once it speaks protocol revision
+    2026-07-28 (#47). (#48)
+- **Two bundled skills:** `troubleshoot-workload`, a read-only triage of a
+  failing Deployment, StatefulSet, DaemonSet, Job or Pod (`CrashLoopBackOff`,
+  `ImagePullBackOff`, `OOMKilled`, `Pending`, probe failures, failed Jobs),
+  and `safe-rollout`, for changing an image or configuration with pre-flight
+  checks, a watched rollout, verification and a rollback on failure. (#48)
+- `get_pod_logs` takes `previous: true` to read the logs of a container's
+  previous, terminated instance, for example in `CrashLoopBackOff`. (#48)
 - **MCP protocol revision 2026-07-28, alongside 2025-11-25.** A request whose
   `params._meta` carries `io.modelcontextprotocol/protocolVersion` is served
   statelessly per 2026-07-28, on stdio and HTTP alike; `initialize` and every
@@ -27,8 +56,9 @@ release workflow refuses a tag that doesn't match `Cargo.toml`,
     `resources/templates/list` carry `ttlMs: 300000` and `cacheScope:
     "public"`; `resources/read` carries `ttlMs: 0` and `cacheScope:
     "private"`.
-  - The `k8s://` URI templates are listed by `resources/templates/list`, and
-    `resources/list` is empty.
+  - The `k8s://` URI templates are listed by `resources/templates/list`
+    (they aren't resources), and `resources/list` lists the skills'
+    `SKILL.md` files.
   - Errors: resource not found is `-32602` with `data.uri`, other read
     failures `-32603` (never `-32000`); `HeaderMismatch` (`-32020`) and
     `UnsupportedProtocolVersion` (`-32022`, with `data.supported` and
@@ -59,7 +89,14 @@ release workflow refuses a tag that doesn't match `Cargo.toml`,
   lookup failed because the object doesn't exist). (#50)
 - The binary's dispatch takes MCP extensions: each is declared under
   `capabilities.extensions` and offered every request the core methods don't
-  serve and every `resources/read` of a non-`k8s://` URI. None ships yet.
+  serve and every `resources/read` of a non-`k8s://` URI. (#50)
+- **The `mcp-k8s` server serves the bundled skills** (the Skills extension)
+  to 2026-07-28 clients: `server/discover` declares
+  `io.modelcontextprotocol/skills` (`directoryRead: true`), and
+  `skills/list`, `skills/get`, `resources/read` of `skill://` URIs and
+  `resources/directory/read` are served, with `ttlMs: 300000` and `public`.
+  2025-11-25 clients don't see them. `SkillRegistry` implements
+  `mcp::Extension`, and `skills::CacheScope` is now `mcp::revision::CacheScope`.
   (#50)
 
 ### Changed

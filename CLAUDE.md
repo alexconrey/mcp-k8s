@@ -39,6 +39,13 @@ src/
 │   ├── manifest.rs     # check_object: kind dispatch, raw-manifest kind gates, custom resource group allowlist + deep scan
 │   ├── admission.rs    # admit_manifest (custom resources: full policy; apply_manifest: scoping only), patch_checked (dry-run updates), check_typed, bound role lookup
 │   └── tests.rs        # One test per rule: rejection and opt-in acceptance
+├── skills/             # Agent Skills over MCP (Skills extension); library-only, no server deps
+│   ├── mod.rs          # Module docs, constants (EXTENSION_ID, limits, method names), SkillError, RequestError
+│   ├── skill.rs        # Skill/SkillFile: validation, YAML 1.2 frontmatter, SHA-256 manifests
+│   ├── registry.rs     # SkillRegistry: bundled + embedder skills, request handlers, cursors, capability
+│   ├── bundled.rs      # The skills build.rs embeds from the top-level skills/
+│   ├── lint.rs         # Host size limits, references, tool names (CI and embedders)
+│   └── tests.rs        # Validation, handlers against the spec's examples, pagination, lint
 ├── types.rs            # Core summary/detail structs + re-exports from resource modules
 ├── extract.rs          # K8s API objects → summary/detail extraction functions
 ├── telemetry/          # tracing-only telemetry (no opentelemetry crates)
@@ -181,10 +188,40 @@ result, `ttlMs`/`cacheScope` on cacheable ones, header checks on HTTP);
 `initialize` and everything else is 2025-11-25 (`serve_legacy`: `initialize`,
 `ping`, the tools, resources and prompts, unchanged). Method handlers are
 shared and return `MethodResult` or a `Failure` that each revision reports
-its own way. MCP extensions (`mcp::Extension`, held in the binary's `Server`)
-are declared under `capabilities.extensions` and offered every request the
-core methods don't serve and every non-`k8s://` `resources/read`; none ships
-yet. SSE transport at `/mcp/sse` (same rules).
+its own way. MCP extensions (`mcp::Extension`, held in the binary's `Server`,
+built by `default_extensions()`) are 2026-07-28 only: declared under
+`capabilities.extensions` in `server/discover`, offered every request the
+core methods don't serve and every non-`k8s://` `resources/read`, and their
+`resources()` make up `resources/list`. The one shipped is the Skills
+extension (`SkillRegistry::bundled()`). SSE transport at `/mcp/sse` (same
+rules).
+
+**Skills** (`skills/`, top-level `skills/`, `build.rs`): the MCP Skills
+extension (`io.modelcontextprotocol/skills`, protocol 2026-07-28).
+`build.rs` embeds every file under `skills/` (hidden files skipped);
+`SkillRegistry::bundled()`/`add_bundled` serve them, and embedders add their
+own with `Skill::from_files` (deckwatch: its own skills, and plugin skills
+while the plugin is enabled). The handlers (`skills/list`, `skills/get`,
+`resources/read` of `skill://` URIs, `resources/directory/read`) are pure and
+return complete results (`resultType`, `ttlMs`, `cacheScope`) or a
+`RequestError` (`-32602`). `SkillRegistry` implements `mcp::Extension`, and
+the binary serves the bundled skills that way on 2026-07-28 only (see "MCP
+protocol"): `server/discover` declares it, its methods and `skill://` reads
+go to `SkillRegistry::handle`, and `resources()` is `resources/list`.
+`skills::CacheScope` is `mcp::revision::CacheScope`. Rules:
+- Bundled skills are generic: mcp-k8s tool names only, no cluster, registry,
+  company or other environment names. They tell the agent not to change
+  anything without telling the user.
+- `tests/skills.rs` is their CI lint: valid frontmatter, name equal to the
+  directory, size limits (spec: 512 files/16 MiB; hosts: 100 KB per file,
+  400 KB per skill), references that resolve inside the skill, and every
+  snake_case identifier in inline code a tool or a tool argument. **Renaming
+  a tool or argument fails it** until the skills are updated.
+- Frontmatter is parsed as YAML 1.2 (strict booleans, no merge keys or custom
+  tags) because hosts compare it field by field with their own parse: keep
+  values to plain strings.
+- The Dockerfile copies `build.rs` and `skills/`; a new top-level input of
+  the build must be copied too.
 
 **Observability**: Prometheus metrics at `/metrics`:
 `mcp_k8s_tool_calls_total{tool,status}` (`status` is `ok`, `error` or
@@ -254,6 +291,9 @@ behind the default-on `server` feature, which the `mcp-k8s` binary requires.
   (see [Releasing](#releasing)).
 - deckwatch relies on the namespace allowlist and `ActionPermissions` being
   enforced by every tool.
+- `mcp_k8s::skills` is library API too (`SkillRegistry`, `Skill`,
+  `RequestError`, `lint`). `build.rs` runs in consumers' builds and embeds
+  `skills/`, which a git dependency checks out with the rest of the repo.
 - **The library stays tracing-only.** No `opentelemetry*` crate may enter its
   dependency graph or public API: OTel's global providers are statics inside
   the `opentelemetry` crate, so an embedder on another 0.x version would
@@ -455,15 +495,23 @@ The binary serves MCP 2026-07-28 and 2025-11-25 at once (see Key Components,
   `subscribe` in the capabilities and no `subscriptions/listen` until the
   server really sends change notifications. Extensions declare themselves
   through `Extension::settings`, nowhere else.
+- **Extensions are 2026-07-28 only** in the binary: `serve_legacy` never
+  offers them a request and `initialize` declares core capabilities only
+  (`Server::capabilities`, not `discover_capabilities`), which keeps the
+  2025-11-25 `initialize` result unchanged. A new extension goes in
+  `default_extensions()`.
 - `classify_request` follows the order of the reference SDKs and the MCP
   conformance suite (`modelcontextprotocol/conformance`, scenarios
   `server-stateless`, `http-standard-headers`, `caching`): malformed `_meta`
   before header mismatches, a header/body version mismatch before
   "unsupported version", missing headers after it. Keep the order when
   changing it.
-- A 2026-07-28 method missing from the OTel conventions' list
-  (`semconv::KNOWN_METHODS`) goes in `semconv::METHODS_2026_07_28` (only
+- A 2026-07-28 or extension method missing from the OTel conventions' list
+  (`semconv::KNOWN_METHODS`) goes in `semconv::ADDITIONAL_METHODS` (only
   names the server serves or the spec defines), or its spans read `_OTHER`.
+- The binary's tests call `init_test_tracing()` (a global default
+  subscriber, once) before they dispatch; a new test helper that dispatches
+  must too, or telemetry tests can intermittently see no spans.
 
 ## Resource Module Pattern
 
@@ -502,16 +550,19 @@ All output uses `serde_json::to_string_pretty`.
 ```
 mcp-k8s/
 ├── src/                    # Rust source (lib + bin)
+├── skills/                 # Bundled Agent Skills (troubleshoot-workload, safe-rollout), embedded by build.rs
+├── build.rs                # Embeds skills/ into the library
 ├── tests/
-│   ├── integration.rs      # Tower-test mock integration tests (11 tests)
+│   ├── integration.rs      # Tower-test mock integration tests (12 tests)
 │   ├── guardrails.rs       # Mock-API guardrail tests for the typed tools; apply_manifest off by default / raw when enabled; approve_csr identity check; exec_pod node-access check (36 tests)
 │   ├── namespace_allowlist.rs # Every namespaced tool refuses a namespace outside the allowlist offline; omitted-namespace, namespace-object and drain_node cases (15 tests)
+│   ├── skills.rs           # Bundled-skill lint (format, limits, references, tool names, manifests) + a JSON-RPC harness for the Skills extension (8 tests)
 │   ├── typed_tools.rs      # Mock-API request-body tests for ConfigMap/Secret/PVC/PDB/SA/HPA/RBAC tools (9 tests)
 │   ├── k3s_integration.rs  # Testcontainers k3s tests (13 tests, #[ignore]; k3s v1.35, MCP_K8S_K3S_TAG overrides)
 │   └── k3s_workloads.rs    # k3s tests for the typed tools and guardrails (3 tests, #[ignore])
 ├── docs/                   # mdBook documentation (GitHub Pages)
 │   ├── book.toml
-│   ├── src/                # 25 documentation pages (Protocol Support: protocol.md)
+│   ├── src/                # 26 documentation pages
 │   └── theme/              # Version switcher (JS + CSS)
 ├── helm/
 │   ├── mcp-k8s/            # Helm chart (with PDB, HPA, NetworkPolicy, Ingress)

@@ -63,8 +63,9 @@ One span of kind `SERVER` per MCP request, named `{mcp.method.name} {target}`:
 target appears only for tools and prompts the server has, and methods outside
 the conventions' list appear as `_OTHER`, so clients can't create unbounded
 span names. The conventions' list predates protocol revision 2026-07-28, so
-its methods `server/discover` and `subscriptions/listen` keep their names
-(`telemetry::semconv::METHODS_2026_07_28`). In console logs the span is called `mcp_request`.
+its methods `server/discover` and `subscriptions/listen`, and the Skills
+extension's `skills/list`, `skills/get` and `resources/directory/read`, keep
+their names (`telemetry::semconv::ADDITIONAL_METHODS`). In console logs the span is called `mcp_request`.
 
 If the request carries W3C trace context in `params._meta.traceparent` /
 `tracestate` (how the MCP conventions propagate it), that is the span's

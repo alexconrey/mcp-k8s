@@ -35,6 +35,7 @@ use mcp_k8s::mcp::{
 use mcp_k8s::permissions::ActionPermissions;
 use mcp_k8s::policy::WorkloadPolicy;
 use mcp_k8s::resources::generic::GetObjectError;
+use mcp_k8s::skills::SkillRegistry;
 use mcp_k8s::telemetry::{self, semconv, ClientInfo, ToolCall, W3cTraceContext};
 use mcp_k8s::{ClusterManager, K8sClient, ResponseCache};
 
@@ -428,8 +429,7 @@ async fn main() {
     } else {
         ResponseCache::disabled()
     };
-    // MCP extensions served next to the core methods (none yet).
-    let server = Server::new(cluster_manager, Extensions::new());
+    let server = Server::new(cluster_manager, default_extensions());
 
     if cli.http {
         let auth_token =
@@ -1000,35 +1000,47 @@ impl RequestContext {
     }
 }
 
+/// The MCP extensions the binary serves: the Skills extension with the
+/// bundled skills.
+fn default_extensions() -> Extensions {
+    Extensions::new().with(SkillRegistry::bundled())
+}
+
 /// What the binary serves: the clusters, the MCP extensions, and the
 /// capabilities they add up to.
 struct Server {
     manager: ClusterManager,
-    /// Offered every request the core methods don't serve, and every
-    /// `resources/read` of a URI that isn't `k8s://`.
+    /// 2026-07-28 only: offered every request the core methods don't serve
+    /// and every `resources/read` of a URI that isn't `k8s://`, and they add
+    /// resources to `resources/list`.
     extensions: Extensions,
+    /// The core capabilities, as `initialize` (2025-11-25) has always
+    /// declared them.
     capabilities: ServerCapabilities,
+    /// The core capabilities plus the extensions, for `server/discover`.
+    discover_capabilities: ServerCapabilities,
 }
 
 impl Server {
     fn new(manager: ClusterManager, extensions: Extensions) -> Self {
-        let capabilities = extensions.declare(
-            ServerCapabilities::new()
-                .with("tools", serde_json::json!({}))
-                .with("resources", serde_json::json!({}))
-                .with("prompts", serde_json::json!({})),
-        );
+        let capabilities = ServerCapabilities::new()
+            .with("tools", serde_json::json!({}))
+            .with("resources", serde_json::json!({}))
+            .with("prompts", serde_json::json!({}));
+        let discover_capabilities = extensions.declare(capabilities.clone());
         Self {
             manager,
             extensions,
             capabilities,
+            discover_capabilities,
         }
     }
 }
 
 impl From<ClusterManager> for Server {
+    /// The server `main` builds: [`default_extensions`].
     fn from(manager: ClusterManager) -> Self {
-        Self::new(manager, Extensions::new())
+        Self::new(manager, default_extensions())
     }
 }
 
@@ -1166,8 +1178,9 @@ async fn dispatch(server: &Server, request: JsonRpcRequest, ctx: &RequestContext
     .await
 }
 
-/// Serve a 2025-11-25 request, exactly as before 2026-07-28 support. Returns
-/// the reply and whether a [`ToolCall`] reported the request.
+/// Serve a 2025-11-25 request, exactly as before 2026-07-28 support (no
+/// extensions). Returns the reply and whether a [`ToolCall`] reported the
+/// request.
 async fn serve_legacy(server: &Server, request: &JsonRpcRequest, span: &Span) -> (Reply, bool) {
     let params = &request.params;
     let (response, tool_call_reported) = match request.method.as_str() {
@@ -1189,16 +1202,8 @@ async fn serve_legacy(server: &Server, request: &JsonRpcRequest, span: &Span) ->
         ),
         "prompts/list" => (success_response(request, prompts_list().result), false),
         "prompts/get" => (legacy_response(request, prompts_get(params)), false),
-        method => {
-            let offered = ExtensionRequest::new(method, params, None);
-            match server.extensions.handle(offered).await {
-                Some(outcome) => (
-                    legacy_response(request, outcome.map_err(Failure::Rpc)),
-                    false,
-                ),
-                None => (method_not_found(request), false),
-            }
-        }
+        // Extensions are 2026-07-28 only.
+        _ => (method_not_found(request), false),
     };
     (Reply::ok(response), tool_call_reported)
 }
@@ -1231,11 +1236,11 @@ async fn serve_modern(
             let (outcome, reported) = tools_call(&server.manager, params).await;
             (outcome.map_err(Failure::modern), reported)
         }
-        // The k8s:// URIs are templates, not resources: there's nothing to
-        // list, and resources/templates/list has them.
+        // The k8s:// URIs are templates, not resources (resources/templates/list
+        // has them): the extensions' resources (SKILL.md files) are the list.
         "resources/list" => (
             Ok(MethodResult::cacheable(
-                serde_json::json!({ "resources": [] }),
+                serde_json::json!({ "resources": server.extensions.resources() }),
                 STATIC_CACHE,
             )),
             false,
@@ -1457,7 +1462,7 @@ fn handle_initialize(server: &Server, request: &JsonRpcRequest, span: &Span) -> 
 
 /// The `server/discover` result (2026-07-28).
 fn discover_result(server: &Server) -> serde_json::Value {
-    DiscoverResult::new(server_info(), &server.capabilities)
+    DiscoverResult::new(server_info(), &server.discover_capabilities)
         .instructions(mcp_k8s::mcp::SERVER_INSTRUCTIONS)
         .cache(STATIC_CACHE)
         .to_json()
@@ -1592,16 +1597,16 @@ fn resource_templates() -> serde_json::Value {
     serde_json::json!({ "resourceTemplates": templates })
 }
 
-/// `resources/read`: `k8s://` URIs here, any other URI offered to the
-/// extensions first.
+/// `resources/read`: `k8s://` URIs here; on 2026-07-28 (`meta` given) any
+/// other URI is offered to the extensions first.
 async fn resources_read(
     server: &Server,
     params: &serde_json::Value,
     meta: Option<&RequestMeta>,
 ) -> Result<MethodResult, Failure> {
     let uri = params["uri"].as_str().unwrap_or("");
-    if !uri.starts_with("k8s://") {
-        let offered = ExtensionRequest::new("resources/read", params, meta);
+    if let (Some(meta), false) = (meta, uri.starts_with("k8s://")) {
+        let offered = ExtensionRequest::new("resources/read", params, Some(meta));
         if let Some(outcome) = server.extensions.handle(offered).await {
             return outcome.map_err(Failure::Rpc);
         }
@@ -1870,6 +1875,7 @@ mod telemetry_tests {
     /// The production layers (`otel::Pipeline::layers`) over in-memory
     /// exporters, with the binary's metric view.
     fn harness() -> Harness {
+        init_test_tracing();
         let spans = InMemorySpanExporter::default();
         let metrics = InMemoryMetricExporter::default();
         let logs = InMemoryLogExporter::default();
@@ -2116,7 +2122,14 @@ mod telemetry_tests {
             .contains("not allowed"));
 
         let spans = server_spans(&h);
-        assert_eq!(spans.len(), 1);
+        let names: Vec<_> = h
+            .spans
+            .get_finished_spans()
+            .unwrap()
+            .iter()
+            .map(|s| format!("{} {:?}", s.name, s.span_kind))
+            .collect();
+        assert_eq!(spans.len(), 1, "{names:?}");
         let a = attrs(&spans[0]);
         assert_eq!(a[semconv::MCP_K8S_DECISION], s("denied"));
         assert_eq!(a[semconv::MCP_K8S_DENIED_RULE], s("global:create"));
@@ -2315,6 +2328,7 @@ mod telemetry_tests {
     }
 
     async fn router_with(options: HttpOptions) -> axum::Router {
+        init_test_tracing();
         let handle = metrics_exporter_prometheus::PrometheusBuilder::new()
             .build_recorder()
             .handle();
@@ -2453,6 +2467,19 @@ mod telemetry_tests {
         assert_eq!(a[semconv::ERROR_TYPE], s("-32022"));
         assert!(!a.contains_key(semconv::MCP_PROTOCOL_VERSION));
     }
+}
+
+/// Install a global default subscriber for the binary's tests, once, before
+/// any of them reaches a `tracing` callsite. Without it, a test running
+/// `dispatch` with no subscriber can register a callsite as "never enabled"
+/// at the moment a telemetry test installs its scoped one, and that test
+/// then sees no span. Every test helper that dispatches calls it.
+#[cfg(test)]
+fn init_test_tracing() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = tracing::subscriber::set_global_default(tracing_subscriber::registry());
+    });
 }
 
 #[cfg(test)]
