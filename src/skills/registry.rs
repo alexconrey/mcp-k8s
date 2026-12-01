@@ -18,11 +18,11 @@ const DEFAULT_TTL_MS: u64 = 300_000;
 const DEFAULT_PAGE_SIZE: usize = 100;
 
 /// The `cacheScope` of results: who may reuse a cached result.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CacheScope {
     /// No caller-specific data: any client or intermediary may cache and share
-    /// the result. The default, since skills are the same for every caller.
-    #[default]
+    /// the result. A registry's default, since skills are the same for every
+    /// caller.
     Public,
     /// Reusable only within the same authorization context. Use it when the
     /// skills served depend on who's asking.
@@ -71,7 +71,7 @@ impl SkillRegistry {
         SkillRegistry {
             skills: BTreeMap::new(),
             ttl_ms: DEFAULT_TTL_MS,
-            cache_scope: CacheScope::default(),
+            cache_scope: CacheScope::Public,
             page_size: DEFAULT_PAGE_SIZE,
         }
     }

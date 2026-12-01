@@ -157,7 +157,7 @@ Get a pod by name. Returns detailed information including phase, containers, vol
 
 ### get_pod_logs
 
-Fetch logs from a pod. Optionally scope to a container and limit line count.
+Fetch logs from a pod. Optionally scope to a container and limit line count. Set `previous` to read the last terminated instance of a container that restarted, such as one in `CrashLoopBackOff`.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
@@ -165,6 +165,7 @@ Fetch logs from a pod. Optionally scope to a container and limit line count.
 | `pod_name` | string | Yes | Pod name |
 | `tail_lines` | integer | No | Number of recent lines to return |
 | `container` | string | No | Container name (defaults to first) |
+| `previous` | boolean | No | Logs of the previous, terminated instance of the container (default: false) |
 
 ### create_pod
 
