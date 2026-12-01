@@ -40,14 +40,15 @@ pub fn tool_definitions(permissions: &ActionPermissions) -> Vec<serde_json::Valu
         }),
         serde_json::json!({
             "name": "get_pod_logs",
-            "description": "Fetch logs from a pod. Optionally scope to a container and limit line count.",
+            "description": "Fetch logs from a pod. Optionally scope to a container and limit line count. Set previous to read the last terminated instance of a container that restarted (e.g. CrashLoopBackOff).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "namespace": { "type": "string", "description": "Kubernetes namespace" },
                     "pod_name": { "type": "string", "description": "Pod name" },
                     "tail_lines": { "type": "integer", "description": "Number of recent lines to return" },
-                    "container": { "type": "string", "description": "Container name (optional, defaults to first)" }
+                    "container": { "type": "string", "description": "Container name (optional, defaults to first)" },
+                    "previous": { "type": "boolean", "description": "Return the logs of the previous, terminated instance of the container (default: false)" }
                 },
                 "required": ["namespace", "pod_name"],
                 "additionalProperties": false
