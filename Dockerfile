@@ -6,8 +6,10 @@ RUN rustup target add x86_64-unknown-linux-musl
 RUN apt-get update && apt-get install -y musl-tools && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
-COPY Cargo.toml Cargo.lock* ./
+COPY Cargo.toml Cargo.lock* build.rs ./
 COPY src/ src/
+# Embedded into the binary by build.rs.
+COPY skills/ skills/
 
 RUN cargo build --release --target x86_64-unknown-linux-musl --bin mcp-k8s
 

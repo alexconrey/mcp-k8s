@@ -452,6 +452,63 @@ async fn test_delete_pod() {
 }
 
 // ---------------------------------------------------------------------------
+// get_pod_logs: the previous container instance
+// ---------------------------------------------------------------------------
+
+/// Call `get_pod_logs` with `extra` arguments and return the query string the
+/// API server received.
+async fn pod_logs_query(extra: serde_json::Value) -> Result<String, String> {
+    let (client, handle) = mock_client();
+    let mock_task = tokio::spawn(async move {
+        let mut handle = pin!(handle);
+        // None: the tool refused before calling the API.
+        let (request, send) = handle.next_request().await?;
+        assert_eq!(request.method(), http::Method::GET);
+        assert_eq!(
+            request.uri().path(),
+            "/api/v1/namespaces/default/pods/web-0/log"
+        );
+        send.send_response(Response::new(Body::from(b"line 1\n".to_vec())));
+        Some(request.uri().query().unwrap_or_default().to_string())
+    });
+
+    let mut args = serde_json::json!({"namespace": "default", "pod_name": "web-0"});
+    for (k, v) in extra.as_object().unwrap() {
+        args[k] = v.clone();
+    }
+    let result = mcp_k8s::mcp::handle_tool(&client, "get_pod_logs", &args)
+        .await
+        .expect("tool should be recognized");
+    drop(client);
+    let query = mock_task.await.unwrap();
+    result.map(|text| {
+        assert!(text.contains("line 1"));
+        query.expect("the API was called")
+    })
+}
+
+#[tokio::test]
+async fn get_pod_logs_reads_the_previous_instance_on_request() {
+    let query = pod_logs_query(serde_json::json!({"previous": true}))
+        .await
+        .unwrap();
+    assert!(query.contains("previous=true"), "{query}");
+
+    for extra in [
+        serde_json::json!({}),
+        serde_json::json!({"previous": false}),
+    ] {
+        let query = pod_logs_query(extra).await.unwrap();
+        assert!(!query.contains("previous"), "{query}");
+    }
+
+    let err = pod_logs_query(serde_json::json!({"previous": "yes"}))
+        .await
+        .unwrap_err();
+    assert!(err.contains("previous must be a boolean"), "{err}");
+}
+
+// ---------------------------------------------------------------------------
 // 7. test_permission_denied
 // ---------------------------------------------------------------------------
 

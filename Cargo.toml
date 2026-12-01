@@ -35,6 +35,12 @@ http = "1"
 # `pem` feature: `pem` is already in the graph through kube-client.
 x509-cert = { version = "0.3", default-features = false }
 pem = "4"
+# Skills (src/skills/): SKILL.md frontmatter is YAML. serde-saphyr is already
+# in the graph through kube-client (kubeconfig parsing), so this adds no crate.
+serde-saphyr = { version = "2", default-features = false, features = ["deserialize"] }
+# Skill manifests carry SHA-256 digests. Its dependencies (digest, cpufeatures)
+# are already in the graph through tungstenite's sha1.
+sha2 = { version = "0.11", default-features = false }
 axum = { version = "0.8", optional = true }
 futures = "0.3"
 tower-http = { version = "0.7", features = ["cors", "timeout"], optional = true }

@@ -43,6 +43,38 @@ release workflow refuses a tag that doesn't match `Cargo.toml`,
     `tracing-opentelemetry`'s `MetricsLayer` turns into a histogram. The
     public API is unchanged.
 
+### Added
+
+- **Agent Skills: the Skills extension engine in the library**
+  (`mcp_k8s::skills`), for the MCP Skills extension
+  (`io.modelcontextprotocol/skills`).
+  - `SkillRegistry` serves the skills bundled in the new top-level `skills/`
+    directory (embedded at build time by `build.rs`) and any an embedder adds
+    from in-memory files (`Skill::from_files`, `add`, `add_bundled`,
+    `remove`), with or without a path prefix.
+  - Skills are validated when built: frontmatter `name` and `description`, the
+    name equal to the directory name, relative paths without `..`, text files
+    only, at most 512 files and 16 MiB.
+  - Manifests carry the SHA-256 digest and size of the exact bytes served, and
+    the frontmatter is kept field for field.
+  - Pure handlers for `skills/list` (cursor pagination), `skills/get`,
+    `resources/read` of `skill://` URIs and `resources/directory/read`, with
+    `-32602` errors, plus `declare_capability` for `server/discover` and
+    `resources()` for `resources/list`.
+  - `skills::lint`: the checks CI runs on the bundled skills (common host size
+    limits, references, tool names that exist), for embedders' tests.
+  - The library now depends on `sha2` (its dependencies were already in the
+    graph) and uses `serde-saphyr`, already in the graph through kube.
+  - The `mcp-k8s` server serves the skills once it speaks protocol revision
+    2026-07-28 (#47). (#48)
+- **Two bundled skills:** `troubleshoot-workload`, a read-only triage of a
+  failing Deployment, StatefulSet, DaemonSet, Job or Pod (`CrashLoopBackOff`,
+  `ImagePullBackOff`, `OOMKilled`, `Pending`, probe failures, failed Jobs),
+  and `safe-rollout`, for changing an image or configuration with pre-flight
+  checks, a watched rollout, verification and a rollback on failure. (#48)
+- `get_pod_logs` takes `previous: true` to read the logs of a container's
+  previous, terminated instance, for example in `CrashLoopBackOff`. (#48)
+
 ### Changed
 
 - The container image and the pinned toolchain (`rust-toolchain.toml`) build

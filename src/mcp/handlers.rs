@@ -208,9 +208,14 @@ async fn get_pod_logs(client: &K8sClient, args: &serde_json::Value) -> Result<St
     let container = args["container"].as_str().map(|s| s.to_string());
 
     let pods_api = client.pods_api(ns).map_err(|e| e.to_string())?;
+    let previous = match args.get("previous") {
+        None | Some(serde_json::Value::Null) => false,
+        Some(v) => v.as_bool().ok_or("previous must be a boolean")?,
+    };
     let params = kube::api::LogParams {
         tail_lines: tail,
         container,
+        previous,
         timestamps: true,
         ..Default::default()
     };
