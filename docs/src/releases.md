@@ -18,7 +18,7 @@
 As a library (`default-features = false` leaves out the HTTP server stack):
 
 ```toml
-mcp-k8s = { git = "https://github.com/alexconrey/mcp-k8s.git", tag = "v0.8.0", default-features = false }
+mcp-k8s = { git = "https://github.com/alexconrey/mcp-k8s.git", tag = "v0.8.1", default-features = false }
 ```
 
 Your crate must enable exactly one `k8s-openapi` version feature (for example `k8s-openapi = { version = "0.29", features = ["v1_33"] }`) and use the same `kube` major as mcp-k8s, because `K8sClient::new` takes a `kube::Client`.
@@ -39,4 +39,4 @@ The k3s integration tests run against Kubernetes 1.35; set `MCP_K8S_K3S_TAG` to 
 
 ### deckwatch
 
-deckwatch vendors the library by tag. It's on **0.7.x**, with its own settings for the `WorkloadPolicy`, `with_apply_manifest` and `with_secret_decode`. For 0.8, see the Upgrading notes in the [CHANGELOG](https://github.com/alexconrey/mcp-k8s/blob/main/CHANGELOG.md).
+deckwatch vendors the library by tag. It's on **0.8.x**, with its own settings for the `WorkloadPolicy`, `with_apply_manifest` and `with_secret_decode`. See the Upgrading notes in the [CHANGELOG](https://github.com/alexconrey/mcp-k8s/blob/main/CHANGELOG.md) when moving between minor versions.

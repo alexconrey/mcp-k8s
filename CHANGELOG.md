@@ -12,6 +12,8 @@ release workflow refuses a tag that doesn't match `Cargo.toml`,
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-01
+
 ### Added
 
 - **`update_deployment` takes `annotations`: the Deployment's own
