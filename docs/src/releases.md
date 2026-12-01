@@ -18,7 +18,7 @@
 As a library (`default-features = false` leaves out the HTTP server stack):
 
 ```toml
-mcp-k8s = { git = "https://github.com/alexconrey/mcp-k8s.git", tag = "v0.7.0", default-features = false }
+mcp-k8s = { git = "https://github.com/alexconrey/mcp-k8s.git", tag = "v0.8.0", default-features = false }
 ```
 
 Your crate must enable exactly one `k8s-openapi` version feature (for example `k8s-openapi = { version = "0.29", features = ["v1_33"] }`) and use the same `kube` major as mcp-k8s, because `K8sClient::new` takes a `kube::Client`.
@@ -29,6 +29,7 @@ As a server: pin the image tag `vX.Y.Z` or the chart version `X.Y.Z`. Don't run 
 
 | mcp-k8s | kube | k8s-openapi (feature) | Minimum Kubernetes | Minimum Rust (library) | Notes |
 |---------|------|-----------------------|--------------------|------------------------|-------|
+| 0.8.x | 5 | 0.29 (`v1_33`) | 1.33 | 1.95 | MCP protocol 2026-07-28 alongside 2025-11-25; Skills extension with bundled skills; metrics over OTLP only (no `/metrics`) |
 | 0.7.x | 5 | 0.29 (`v1_33`) | 1.33 | 1.95 | Secret values opt-in; MCP tool errors are `isError` results; namespace allowlist enforced everywhere; HTTP browser protections |
 | 0.6.x | 5 | 0.29 (`v1_33`) | 1.33 | 1.95 | Workload guardrails restrictive by default; `apply_manifest` off by default |
 | 0.5.x | 5 | 0.29 (`v1_33`) | 1.33 | 1.95 | OpenTelemetry telemetry (0.5.2) |
@@ -38,4 +39,4 @@ The k3s integration tests run against Kubernetes 1.35; set `MCP_K8S_K3S_TAG` to 
 
 ### deckwatch
 
-deckwatch vendors the library by tag. It's on **0.5.x** and moves to 0.6/0.7 once it exposes the new policy settings: the `WorkloadPolicy`, `with_apply_manifest` and `with_secret_decode`, which `ActionPermissions::default()` now turns off.
+deckwatch vendors the library by tag. It's on **0.7.x**, with its own settings for the `WorkloadPolicy`, `with_apply_manifest` and `with_secret_decode`. For 0.8, see the Upgrading notes in the [CHANGELOG](https://github.com/alexconrey/mcp-k8s/blob/main/CHANGELOG.md).
