@@ -37,10 +37,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-4d28a36f.js";
+            window.path_to_searchindex_js = "searchindex-c0678842.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-99a3ff84.js"></script>
+        <script src="toc-b206b855.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -188,7 +188,8 @@
 <li><strong>210 tools</strong> across 50 resource modules covering every GA Kubernetes resource type – Deployments, Pods, Services, Ingresses, ConfigMaps, Secrets, StatefulSets, DaemonSets, CronJobs, Jobs, RBAC resources, Nodes, PVs, PVCs, HPAs, PDBs, NetworkPolicies, admission controllers, CSI resources, and more.</li>
 <li><strong>Two runtime modes</strong> – stdio for local use with Claude Code, and HTTP for in-cluster deployment as a Kubernetes pod.</li>
 <li><strong>SSE transport</strong> – <code>POST /mcp/sse</code> endpoint for Server-Sent Events streaming alongside the standard <code>POST /mcp</code> JSON-RPC endpoint.</li>
-<li><strong>MCP resources</strong> – <code>resources/list</code> and <code>resources/read</code> support for direct resource access via <code>k8s://</code> URIs (pods, deployments, services, configmaps, secrets, statefulsets, daemonsets, jobs, cronjobs, ingresses, nodes, namespaces).</li>
+<li><strong>MCP protocol revisions 2026-07-28 and 2025-11-25</strong> – stateless per-request <code>_meta</code>, <code>server/discover</code> and caching hints for 2026-07-28 clients, the <code>initialize</code> handshake for 2025-11-25 clients (<a href="#protocol-support">Protocol Support</a>).</li>
+<li><strong>MCP resources</strong> – <code>resources/read</code> (and <code>resources/templates/list</code> on 2026-07-28) for direct resource access via <code>k8s://</code> URIs (pods, deployments, services, configmaps, secrets, statefulsets, daemonsets, jobs, cronjobs, ingresses, nodes, namespaces).</li>
 <li><strong>MCP prompts</strong> – Built-in diagnostic prompts (<code>diagnose-pod</code>, <code>review-namespace-rbac</code>, <code>cluster-health-check</code>, <code>resource-usage-report</code>) that guide the AI through multi-step investigation workflows.</li>
 <li><strong>Agent Skills</strong> – Two bundled playbooks, <code>troubleshoot-workload</code> and <code>safe-rollout</code>, and a skills engine in the library for the MCP Skills extension, so applications that embed mcp-k8s can serve them and their own. See <a href="#skills">Skills</a>.</li>
 <li><strong>Fine-grained permission controls</strong> – Global and per-resource flags to disable create, update, or delete operations. Read operations are always allowed. Disabled tools are filtered from <code>tools/list</code> responses and rejected in <code>tools/call</code>.</li>
@@ -252,21 +253,25 @@
 <p>The library crate can be embedded in other applications. The <a href="https://github.com/alexconrey/deckwatch">deckwatch</a> project uses <code>mcp_k8s</code> as a dependency for shared Kubernetes tool implementations.</p>
 <p>Library consumers depend with <code>default-features = false</code> and choose the k8s-openapi version feature in their own binary, e.g. <code>k8s-openapi = { version = "0.29", features = ["v1_33"] }</code>. The library doesn’t enable one, because k8s-openapi allows only one <code>v1_*</code> feature per build.</p>
 <h2 id="mcp-protocol"><a class="header" href="#mcp-protocol">MCP Protocol</a></h2>
-<p>mcp-k8s implements <a href="https://spec.modelcontextprotocol.io/">MCP specification version 2025-11-25</a> using JSON-RPC 2.0. It handles the following methods:</p>
+<p>mcp-k8s speaks MCP protocol revisions <a href="https://modelcontextprotocol.io/specification/2026-07-28">2026-07-28</a> and <a href="https://modelcontextprotocol.io/specification/2025-11-25">2025-11-25</a> side by side, over JSON-RPC 2.0. A request that carries its protocol version in <code>params._meta</code> is served statelessly per 2026-07-28; <code>initialize</code> and everything else is served per 2025-11-25. See <a href="#protocol-support">Protocol Support</a> for the details. It handles these methods:</p>
 <div class="table-wrapper">
 <table>
 <thead>
-<tr><th>Method</th><th>Description</th></tr>
+<tr><th>Method</th><th>Revisions</th><th>Description</th></tr>
 </thead>
 <tbody>
-<tr><td><code>initialize</code></td><td>Returns server info and capabilities (tools, resources, prompts)</td></tr>
-<tr><td><code>notifications/initialized</code></td><td>Acknowledges client initialization</td></tr>
-<tr><td><code>tools/list</code></td><td>Returns all available tool definitions (filtered by permissions)</td></tr>
-<tr><td><code>tools/call</code></td><td>Dispatches a tool call and returns the result</td></tr>
-<tr><td><code>resources/list</code></td><td>Lists available <code>k8s://</code> resource URIs</td></tr>
-<tr><td><code>resources/read</code></td><td>Reads a specific Kubernetes resource by URI</td></tr>
-<tr><td><code>prompts/list</code></td><td>Lists available diagnostic prompts</td></tr>
-<tr><td><code>prompts/get</code></td><td>Returns prompt messages for a given prompt name</td></tr>
+<tr><td><code>server/discover</code></td><td>2026-07-28</td><td>Supported versions, capabilities, instructions and server info</td></tr>
+<tr><td><code>initialize</code></td><td>2025-11-25</td><td>Returns server info and capabilities (tools, resources, prompts)</td></tr>
+<tr><td><code>notifications/initialized</code></td><td>2025-11-25</td><td>Acknowledges client initialization</td></tr>
+<tr><td><code>ping</code></td><td>2025-11-25</td><td>Keepalive</td></tr>
+<tr><td><code>tools/list</code></td><td>both</td><td>Returns all available tool definitions (filtered by permissions)</td></tr>
+<tr><td><code>tools/call</code></td><td>both</td><td>Dispatches a tool call and returns the result</td></tr>
+<tr><td><code>resources/list</code></td><td>both</td><td>2025-11-25: lists the <code>k8s://</code> URI templates; 2026-07-28: lists the bundled skills’ <code>SKILL.md</code> files</td></tr>
+<tr><td><code>resources/templates/list</code></td><td>2026-07-28</td><td>Lists the <code>k8s://</code> URI templates</td></tr>
+<tr><td><code>resources/read</code></td><td>both</td><td>Reads a specific Kubernetes resource by URI</td></tr>
+<tr><td><code>prompts/list</code></td><td>both</td><td>Lists available diagnostic prompts</td></tr>
+<tr><td><code>prompts/get</code></td><td>both</td><td>Returns prompt messages for a given prompt name</td></tr>
+<tr><td><code>skills/list</code>, <code>skills/get</code>, <code>resources/directory/read</code></td><td>2026-07-28</td><td>The <a href="#skills">Skills</a> extension: the bundled skills</td></tr>
 </tbody>
 </table>
 </div>
@@ -388,7 +393,7 @@ docker run --rm \
 <tr><th>Endpoint</th><th>Method</th><th>Description</th></tr>
 </thead>
 <tbody>
-<tr><td><code>/mcp</code></td><td>POST</td><td>MCP JSON-RPC 2.0 endpoint</td></tr>
+<tr><td><code>/mcp</code></td><td>POST</td><td>MCP JSON-RPC 2.0 endpoint (Streamable HTTP, protocol revisions 2026-07-28 and 2025-11-25; see <a href="#protocol-support">Protocol Support</a>)</td></tr>
 <tr><td><code>/mcp/sse</code></td><td>POST</td><td>MCP JSON-RPC 2.0 via Server-Sent Events (SSE) transport</td></tr>
 <tr><td><code>/healthz</code></td><td>GET</td><td>Health check (returns <code>ok</code>)</td></tr>
 <tr><td><code>/swagger-ui</code></td><td>GET</td><td>OpenAPI / Swagger UI</td></tr>
@@ -857,7 +862,7 @@ CACHE_TTL=60 mcp-k8s
 <h2 id="mcp-resources-and-prompts"><a class="header" href="#mcp-resources-and-prompts">MCP Resources and Prompts</a></h2>
 <p>Beyond tools, mcp-k8s supports the MCP <code>resources</code> and <code>prompts</code> capabilities.</p>
 <h3 id="resources"><a class="header" href="#resources">Resources</a></h3>
-<p>Use <code>resources/list</code> to discover available <code>k8s://</code> resource URIs, then <code>resources/read</code> to fetch a specific resource by URI:</p>
+<p>The <code>k8s://</code> URI patterns below are templates: 2026-07-28 clients get them from <code>resources/templates/list</code> (their <code>resources/list</code> is empty), 2025-11-25 clients from <code>resources/list</code>. Fill one in and fetch the object with <code>resources/read</code>:</p>
 <pre><code class="language-json">{
   "jsonrpc": "2.0", "id": 1,
   "method": "resources/read",
@@ -917,6 +922,155 @@ CACHE_TTL=60 mcp-k8s
 <li><a href="#tools-overview">Tools Reference</a> – Browse all 210 available tools</li>
 <li><a href="#permissions">Permissions</a> – Lock down operations for production environments</li>
 </ul>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="protocol-support"><a class="header" href="#protocol-support">Protocol Support</a></h1>
+<p>mcp-k8s speaks two MCP protocol revisions side by side, on stdio and on
+Streamable HTTP (<code>POST /mcp</code>, and <code>POST /mcp/sse</code>, which follows the same
+rules):</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Revision</th><th>How a client uses it</th><th>State</th></tr>
+</thead>
+<tbody>
+<tr><td><a href="https://modelcontextprotocol.io/specification/2026-07-28">2026-07-28</a></td><td>Every request carries its protocol version, client capabilities and client info in <code>params._meta</code>. No handshake.</td><td>None: each request stands alone</td></tr>
+<tr><td><a href="https://modelcontextprotocol.io/specification/2025-11-25">2025-11-25</a></td><td>An <code>initialize</code> handshake first.</td><td>The stdio process remembers the client from <code>initialize</code> (for telemetry); HTTP has no sessions</td></tr>
+</tbody>
+</table>
+</div>
+<p>Clients don’t configure anything: the server decides per request.</p>
+<h2 id="which-revision-serves-a-request"><a class="header" href="#which-revision-serves-a-request">Which revision serves a request</a></h2>
+<ol>
+<li>A request whose <code>params._meta</code> has <code>io.modelcontextprotocol/protocolVersion</code>
+is a 2026-07-28 request.</li>
+<li><code>initialize</code> is always the 2025-11-25 handshake, unless it carries a valid
+2026-07-28 <code>_meta</code> (then it’s a 2026-07-28 request for a method that
+doesn’t exist: method not found).</li>
+<li>Everything else is a 2025-11-25 request, served exactly as before
+2026-07-28 support existed.</li>
+</ol>
+<p>A process can serve both at once: a 2026-07-28 request on a stdio process
+that a 2025-11-25 client initialized is served statelessly and doesn’t touch
+the session.</p>
+<h2 id="2026-07-28"><a class="header" href="#2026-07-28">2026-07-28</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Method</th><th>Result</th><th>Caching hints</th></tr>
+</thead>
+<tbody>
+<tr><td><code>server/discover</code></td><td><code>supportedVersions</code> (<code>2026-07-28</code>, <code>2025-11-25</code>), <code>capabilities</code> (<code>tools</code>, <code>resources</code>, <code>prompts</code>, and <code>extensions</code> with <code>io.modelcontextprotocol/skills: {"directoryRead": true}</code>), <code>instructions</code> (the same text as <code>initialize</code>)</td><td><code>ttlMs: 300000</code>, <code>public</code></td></tr>
+<tr><td><code>tools/list</code></td><td>Every enabled tool, in a fixed order</td><td><code>ttlMs: 300000</code>, <code>public</code></td></tr>
+<tr><td><code>tools/call</code></td><td>As on 2025-11-25: tool failures and refusals are <code>isError</code> results</td><td>none (not cacheable)</td></tr>
+<tr><td><code>resources/list</code></td><td>The bundled skills’ <code>SKILL.md</code> files (<code>skill://&lt;name&gt;/SKILL.md</code>)</td><td><code>ttlMs: 300000</code>, <code>public</code></td></tr>
+<tr><td><code>resources/templates/list</code></td><td>The twelve <code>k8s://</code> URI templates (<code>k8s://{namespace}/pods/{name}</code>, …): they’re templates, not resources</td><td><code>ttlMs: 300000</code>, <code>public</code></td></tr>
+<tr><td><code>resources/read</code></td><td><code>k8s://</code> URIs: the object as JSON, Secret values redacted unless decoding is enabled. <code>skill://</code> URIs: the skill file</td><td><code>k8s://</code>: <code>ttlMs: 0</code>, <code>private</code>; <code>skill://</code>: <code>ttlMs: 300000</code>, <code>public</code></td></tr>
+<tr><td><code>prompts/list</code>, <code>prompts/get</code></td><td>The diagnostic prompts</td><td><code>prompts/list</code>: <code>ttlMs: 300000</code>, <code>public</code></td></tr>
+<tr><td><code>skills/list</code>, <code>skills/get</code>, <code>resources/directory/read</code></td><td>The <a href="#skills">Skills</a> extension: the bundled skills’ entries (frontmatter and SHA-256 manifests) and their directories</td><td><code>ttlMs: 300000</code>, <code>public</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>Every result has <code>resultType: "complete"</code> and the server’s name and version
+under <code>_meta["io.modelcontextprotocol/serverInfo"]</code>. The lists, the skills
+and the discovery result only change when the server restarts with other
+settings or another version, and they’re the same for every caller, hence
+<code>public</code>. Kubernetes objects change all the time and may hold Secret data,
+hence <code>ttlMs: 0</code> and <code>private</code>.</p>
+<p>Not in this revision, so method not found (<code>-32601</code>, HTTP <code>404</code>):
+<code>initialize</code>, <code>ping</code>, <code>logging/setLevel</code>, <code>resources/subscribe</code> and
+<code>resources/unsubscribe</code>. <code>subscriptions/listen</code> isn’t implemented either: the
+server sends no list-changed or resource-update notifications, and its
+capabilities don’t advertise <code>listChanged</code> or <code>subscribe</code>. The server never
+logs to the client (<code>notifications/message</code>), whatever
+<code>io.modelcontextprotocol/logLevel</code> asks for.</p>
+<h3 id="errors"><a class="header" href="#errors">Errors</a></h3>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Situation</th><th>Code</th><th>HTTP status</th></tr>
+</thead>
+<tbody>
+<tr><td><code>_meta</code> missing <code>io.modelcontextprotocol/clientCapabilities</code>, or malformed</td><td><code>-32602</code></td><td><code>400</code></td></tr>
+<tr><td>An <code>MCP-Protocol-Version</code> header naming 2026-07-28 on a request without <code>_meta</code> (or <code>server/discover</code> without <code>_meta</code>)</td><td><code>-32602</code></td><td><code>400</code></td></tr>
+<tr><td>A protocol version the server doesn’t serve this way, including <code>2025-11-25</code> (reached through <code>initialize</code>)</td><td><code>-32022</code> <code>UnsupportedProtocolVersion</code>, <code>data: {"supported": ["2026-07-28", "2025-11-25"], "requested": ...}</code></td><td><code>400</code></td></tr>
+<tr><td>A missing, malformed or disagreeing <code>MCP-Protocol-Version</code>, <code>Mcp-Method</code> or <code>Mcp-Name</code> header</td><td><code>-32020</code> <code>HeaderMismatch</code></td><td><code>400</code></td></tr>
+<tr><td>Unknown method</td><td><code>-32601</code></td><td><code>404</code></td></tr>
+<tr><td>Unknown tool or prompt</td><td><code>-32602</code></td><td><code>200</code></td></tr>
+<tr><td><code>resources/read</code> of a URI that names no resource: unknown scheme, unknown type, missing object or skill file</td><td><code>-32602</code>, <code>message: "Resource not found"</code> or the reason, <code>data: {"uri": ...}</code></td><td><code>200</code></td></tr>
+<tr><td><code>skills/get</code> of an unknown skill, a bad <code>skills/list</code> cursor, <code>resources/directory/read</code> of a file</td><td><code>-32602</code> (<code>data: {"uri": ...}</code> when the request named one)</td><td><code>200</code></td></tr>
+<tr><td><code>resources/read</code> outside the namespace allowlist</td><td><code>-32602</code>, <code>data: {"uri": ...}</code></td><td><code>200</code></td></tr>
+<tr><td><code>resources/read</code> that fails in the API server, or no active cluster</td><td><code>-32603</code></td><td><code>200</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>The server never requires a client capability, so it never sends
+<code>MissingRequiredClientCapability</code> (<code>-32021</code>).</p>
+<h3 id="streamable-http"><a class="header" href="#streamable-http">Streamable HTTP</a></h3>
+<ul>
+<li>Every 2026-07-28 request must carry <code>MCP-Protocol-Version</code> (equal to its
+<code>_meta</code> version) and <code>Mcp-Method</code> (equal to <code>method</code>). <code>tools/call</code>,
+<code>prompts/get</code> and <code>resources/read</code> also carry <code>Mcp-Name</code> (<code>params.name</code>, or
+<code>params.uri</code> for <code>resources/read</code>), plain or Base64-encoded
+(<code>=?base64?...?=</code>). Header names are case-insensitive, values aren’t, and
+surrounding whitespace is ignored. A header sent twice is rejected.</li>
+<li>The server never issues <code>Mcp-Session-Id</code> and ignores one a client sends.
+<code>GET</code> and <code>DELETE</code> on <code>/mcp</code> get <code>405 Method Not Allowed</code>: there is no
+standalone stream.</li>
+<li>A notification carrying 2026-07-28 <code>_meta</code>, or sent with a 2026-07-28
+<code>MCP-Protocol-Version</code> header, gets <code>202 Accepted</code> with no body.</li>
+<li><code>Mcp-Param-*</code> headers are ignored: no tool marks parameters with
+<code>x-mcp-header</code>.</li>
+<li>With <code>--cors-allowed-origins</code>, browser preflights may send
+<code>MCP-Protocol-Version</code>, <code>Mcp-Method</code> and <code>Mcp-Name</code>.</li>
+</ul>
+<h3 id="stdio"><a class="header" href="#stdio">stdio</a></h3>
+<p>A client that supports both revisions should probe with <code>server/discover</code>
+before anything else. mcp-k8s answers with a discovery result, or with
+<code>-32022</code> listing the supported versions when the probe asks for a version it
+doesn’t speak, so the client retries instead of falling back to <code>initialize</code>.
+Clients that only speak 2025-11-25 send <code>initialize</code> as before.</p>
+<p><code>notifications/cancelled</code> is accepted and ignored on both revisions (no
+response on stdio, <code>202</code> over HTTP): the server handles one stdio request at
+a time, so a cancellation always arrives after the response, and over HTTP
+closing the stream is the cancellation. Other 2026-07-28 notifications get
+no response either.</p>
+<h2 id="2025-11-25"><a class="header" href="#2025-11-25">2025-11-25</a></h2>
+<p>Unchanged: <code>initialize</code>, <code>notifications/initialized</code>, <code>ping</code>, <code>tools/list</code>,
+<code>tools/call</code>, <code>resources/list</code> (which lists the <code>k8s://</code> URI templates as
+resources), <code>resources/read</code>, <code>prompts/list</code> and <code>prompts/get</code>. Errors keep
+their codes (<code>resources/read</code> failures are <code>-32000</code>), every HTTP response is
+<code>200</code>, and the <code>MCP-Protocol-Version</code> header isn’t checked.</p>
+<h2 id="extensions"><a class="header" href="#extensions">Extensions</a></h2>
+<p>Optional protocol extensions are declared under <code>capabilities.extensions</code> in
+the <code>server/discover</code> result. mcp-k8s serves one, the
+<a href="#skills">Skills</a> extension (<code>io.modelcontextprotocol/skills</code>) with the
+bundled skills. Extensions are part of the protocol from 2026-07-28, so the
+server serves them on that revision only: the 2025-11-25 <code>initialize</code> result
+declares none, and their methods are method not found there.</p>
+<p>Extensions plug into the dispatch through the library’s <code>mcp::Extension</code>
+trait (<code>SkillRegistry</code> implements it): one is offered every request the core
+methods don’t serve and every <code>resources/read</code> of a URI that isn’t <code>k8s://</code>,
+it adds its resources to <code>resources/list</code>, and its results get the same
+envelope as core results.</p>
+<h2 id="for-library-users"><a class="header" href="#for-library-users">For library users</a></h2>
+<p>An embedder that runs its own MCP server (deckwatch, for example) can serve
+both revisions with the library’s helpers, all available without the
+<code>server</code> feature:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Module</th><th>What it gives you</th></tr>
+</thead>
+<tbody>
+<tr><td><code>mcp::revision</code></td><td>Version constants (<code>LATEST_PROTOCOL_VERSION</code>, <code>SUPPORTED_PROTOCOL_VERSIONS</code>, …), the <code>_meta</code> keys (<code>META_PROTOCOL_VERSION</code>, <code>META_CLIENT_CAPABILITIES</code>, <code>META_SERVER_INFO</code>, …), <code>classify_request</code> (which revision serves a request, or why it’s rejected, with the HTTP status), <code>RequestMeta</code>, <code>complete_result</code> and <code>MethodResult</code> (the result envelope), <code>CacheHint</code>/<code>CacheScope</code>, <code>ServerCapabilities</code>, <code>DiscoverResult</code>, <code>Implementation</code></td></tr>
+<tr><td><code>mcp::streamable_http</code></td><td>The header names, <code>mcp_name_field</code>, <code>decode_header_value</code>, and <code>status_for_error</code> (the HTTP status of a handler’s JSON-RPC error)</td></tr>
+<tr><td><code>mcp::extension</code></td><td><code>Extension</code>, <code>ExtensionRequest</code>, <code>Extensions</code>; <code>skills::SkillRegistry</code> is an <code>Extension</code></td></tr>
+<tr><td><code>mcp::JsonRpcError</code></td><td>The error codes (<code>HEADER_MISMATCH</code>, <code>UNSUPPORTED_PROTOCOL_VERSION</code>, …) and constructors (<code>header_mismatch</code>, <code>missing_required_client_capability</code>, <code>unsupported_protocol_version</code>, <code>resource_not_found</code>, …)</td></tr>
+</tbody>
+</table>
+</div>
+<p>The rustdoc of <code>mcp_k8s::mcp::revision</code> has a complete example; the
+binary’s <code>dispatch</code> in <code>src/main.rs</code> is a working one.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="tools-overview"><a class="header" href="#tools-overview">Tools Overview</a></h1>
 <p>mcp-k8s exposes 210 tools covering every GA Kubernetes resource type plus CRDs, multi-cluster management, and resource watching. Each tool corresponds to a specific Kubernetes API operation. The typed create/update tools are preferred over <code>apply_manifest</code>; see <a href="#typed-tool-coverage">Typed Tool Coverage</a>. Every write tool enforces the <a href="#workload-guardrails-1">workload guardrails</a>. Tools are categorized by action type:</p>
@@ -4165,10 +4319,12 @@ URI of its <code>SKILL.md</code>), <code>resources/read</code> of <code>skill://
 </ul>
 <p>Hosts verify every file they read against the manifest, and an approval of a
 skill is bound to its digests, so a changed skill asks for approval again.</p>
-<p>The <code>mcp-k8s</code> server doesn’t speak protocol 2026-07-28 yet (tracked in
-<a href="https://github.com/alexconrey/mcp-k8s/issues/47">#47</a>). Until it does, the
-skills are available to library embedders, and their sources can be read in
-the repository.</p>
+<p>The <code>mcp-k8s</code> server serves the bundled skills this way to clients that speak
+protocol 2026-07-28, on stdio and over HTTP (see
+<a href="#protocol-support">Protocol Support</a>): <code>server/discover</code> declares the extension,
+and the results carry <code>ttlMs: 300000</code> and <code>cacheScope: "public"</code>. Clients on
+2025-11-25 (the <code>initialize</code> handshake) don’t see the extension, since
+extensions are part of the protocol from 2026-07-28.</p>
 <h2 id="serving-skills-from-an-embedding-application"><a class="header" href="#serving-skills-from-an-embedding-application">Serving skills from an embedding application</a></h2>
 <p><code>mcp_k8s::skills::SkillRegistry</code> holds the skills and answers the extension’s
 requests with pure functions: no I/O and no global state.</p>
@@ -4206,9 +4362,14 @@ registry.remove("rds-provision");
 is the skill <code>provision</code> at <code>skill://plugins/rds/provision/SKILL.md</code>, and
 <code>skill://plugins</code> and <code>skill://plugins/rds</code> are directories. One skill’s
 directory can’t contain another registered skill.</p>
-<p><strong>Serving requests.</strong> Declare the capability in your <code>server/discover</code> result,
-route the extension’s methods to the registry, and add the skills to
-<code>resources/list</code>:</p>
+<p><strong>Serving requests.</strong> <code>SkillRegistry</code> implements <code>mcp_k8s::mcp::Extension</code>,
+so with the library’s protocol helpers it’s one line: put it in your
+<code>Extensions</code> list (<code>Extensions::new().with(registry)</code>), which declares it in
+<code>server/discover</code>, routes its requests and lists its <code>SKILL.md</code> files (see
+<a href="#for-library-users">Protocol Support</a>); the <code>mcp-k8s</code> binary
+does exactly that. By hand: declare the capability in your
+<code>server/discover</code> result, route the extension’s methods to the registry, and
+add the skills to <code>resources/list</code>:</p>
 <pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
 </span>use mcp_k8s::skills::SkillRegistry;
@@ -4701,7 +4862,10 @@ and friends instead.</p>
 <code>tools/call apply_manifest</code>, <code>prompts/get diagnose-pod</code>, <code>tools/list</code>. The
 target appears only for tools and prompts the server has, and methods outside
 the conventions’ list appear as <code>_OTHER</code>, so clients can’t create unbounded
-span names. In console logs the span is called <code>mcp_request</code>.</p>
+span names. The conventions’ list predates protocol revision 2026-07-28, so
+its methods <code>server/discover</code> and <code>subscriptions/listen</code>, and the Skills
+extension’s <code>skills/list</code>, <code>skills/get</code> and <code>resources/directory/read</code>, keep
+their names (<code>telemetry::semconv::ADDITIONAL_METHODS</code>). In console logs the span is called <code>mcp_request</code>.</p>
 <p>If the request carries W3C trace context in <code>params._meta.traceparent</code> /
 <code>tracestate</code> (how the MCP conventions propagate it), that is the span’s
 parent. Otherwise the HTTP <code>traceparent</code> header is. When both are present the
@@ -4714,7 +4878,7 @@ header’s context becomes a span link instead.</p>
 <tbody>
 <tr><td><code>mcp.method.name</code></td><td>always</td><td><code>tools/call</code></td></tr>
 <tr><td><code>jsonrpc.request.id</code></td><td>requests (not notifications)</td><td><code>7</code></td></tr>
-<tr><td><code>mcp.protocol.version</code></td><td>HTTP: from the <code>MCP-Protocol-Version</code> header; <code>initialize</code>; stdio after <code>initialize</code></td><td><code>2025-11-25</code></td></tr>
+<tr><td><code>mcp.protocol.version</code></td><td>2026-07-28 requests: from <code>_meta</code>; otherwise HTTP: from the <code>MCP-Protocol-Version</code> header; <code>initialize</code>; stdio after <code>initialize</code></td><td><code>2026-07-28</code></td></tr>
 <tr><td><code>network.transport</code></td><td>always</td><td><code>tcp</code> (HTTP), <code>pipe</code> (stdio)</td></tr>
 <tr><td><code>network.protocol.name</code></td><td>HTTP</td><td><code>http</code></td></tr>
 <tr><td><code>client.address</code>, <code>client.port</code></td><td>HTTP: the TCP peer (a proxy, if there is one)</td><td><code>10.0.0.7</code>, <code>51000</code></td></tr>
@@ -4731,16 +4895,16 @@ header’s context becomes a span link instead.</p>
 <tr><td><code>k8s.namespace.name</code>, <code>mcp_k8s.resource.kind</code>, <code>mcp_k8s.resource.name</code>, <code>mcp_k8s.resource.api_version</code></td><td><code>tools/call</code>, when the arguments name them</td><td><code>prod</code>, <code>Deployment</code>, <code>web</code>, <code>apps/v1</code></td></tr>
 <tr><td><code>mcp_k8s.tool.argument_keys</code></td><td><code>tools/call</code></td><td><code>container,name,namespace</code></td></tr>
 <tr><td><code>mcp_k8s.tool.arguments</code></td><td><code>tools/call</code>, allowlisted values only</td><td><code>{"container":"app","name":"web-1","namespace":"prod"}</code></td></tr>
-<tr><td><code>mcp_k8s.client.name</code>, <code>mcp_k8s.client.version</code></td><td><code>initialize</code>; every request on stdio</td><td><code>claude-code</code>, <code>2.1.0</code></td></tr>
+<tr><td><code>mcp_k8s.client.name</code>, <code>mcp_k8s.client.version</code></td><td>2026-07-28 requests that send <code>io.modelcontextprotocol/clientInfo</code>; <code>initialize</code>; every later request on stdio</td><td><code>claude-code</code>, <code>2.1.0</code></td></tr>
 <tr><td><code>mcp_k8s.request_id</code></td><td>always, with or without OTLP</td><td>a UUID</td></tr>
 <tr><td><code>trace_id</code></td><td>when traces are exported</td><td>the W3C trace id, for joining console logs with traces</td></tr>
 </tbody>
 </table>
 </div>
-<p><code>mcp_k8s.client.*</code> is what the client says about itself in <code>initialize</code>:
-treat it as a label, never as an identity. mcp-k8s doesn’t issue
-<code>Mcp-Session-Id</code>, so over HTTP the client info is on the <code>initialize</code> span
-only and <code>mcp.session.id</code> is never set. <code>mcp_k8s.actor</code> is reserved for the
+<p><code>mcp_k8s.client.*</code> is what the client says about itself, in <code>initialize</code> or
+in a 2026-07-28 request’s <code>_meta</code>: treat it as a label, never as an identity.
+mcp-k8s doesn’t issue <code>Mcp-Session-Id</code>, so over HTTP a 2025-11-25 client’s
+info is on the <code>initialize</code> span only and <code>mcp.session.id</code> is never set. <code>mcp_k8s.actor</code> is reserved for the
 authenticated user once single sign-on exists.</p>
 <p><code>error.type</code> values:</p>
 <div class="table-wrapper">

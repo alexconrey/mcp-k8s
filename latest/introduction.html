@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-4d28a36f.js";
+            window.path_to_searchindex_js = "searchindex-c0678842.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-99a3ff84.js"></script>
+        <script src="toc-b206b855.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -190,7 +190,8 @@
 <li><strong>210 tools</strong> across 50 resource modules covering every GA Kubernetes resource type – Deployments, Pods, Services, Ingresses, ConfigMaps, Secrets, StatefulSets, DaemonSets, CronJobs, Jobs, RBAC resources, Nodes, PVs, PVCs, HPAs, PDBs, NetworkPolicies, admission controllers, CSI resources, and more.</li>
 <li><strong>Two runtime modes</strong> – stdio for local use with Claude Code, and HTTP for in-cluster deployment as a Kubernetes pod.</li>
 <li><strong>SSE transport</strong> – <code>POST /mcp/sse</code> endpoint for Server-Sent Events streaming alongside the standard <code>POST /mcp</code> JSON-RPC endpoint.</li>
-<li><strong>MCP resources</strong> – <code>resources/list</code> and <code>resources/read</code> support for direct resource access via <code>k8s://</code> URIs (pods, deployments, services, configmaps, secrets, statefulsets, daemonsets, jobs, cronjobs, ingresses, nodes, namespaces).</li>
+<li><strong>MCP protocol revisions 2026-07-28 and 2025-11-25</strong> – stateless per-request <code>_meta</code>, <code>server/discover</code> and caching hints for 2026-07-28 clients, the <code>initialize</code> handshake for 2025-11-25 clients (<a href="./protocol.html">Protocol Support</a>).</li>
+<li><strong>MCP resources</strong> – <code>resources/read</code> (and <code>resources/templates/list</code> on 2026-07-28) for direct resource access via <code>k8s://</code> URIs (pods, deployments, services, configmaps, secrets, statefulsets, daemonsets, jobs, cronjobs, ingresses, nodes, namespaces).</li>
 <li><strong>MCP prompts</strong> – Built-in diagnostic prompts (<code>diagnose-pod</code>, <code>review-namespace-rbac</code>, <code>cluster-health-check</code>, <code>resource-usage-report</code>) that guide the AI through multi-step investigation workflows.</li>
 <li><strong>Agent Skills</strong> – Two bundled playbooks, <code>troubleshoot-workload</code> and <code>safe-rollout</code>, and a skills engine in the library for the MCP Skills extension, so applications that embed mcp-k8s can serve them and their own. See <a href="./skills.html">Skills</a>.</li>
 <li><strong>Fine-grained permission controls</strong> – Global and per-resource flags to disable create, update, or delete operations. Read operations are always allowed. Disabled tools are filtered from <code>tools/list</code> responses and rejected in <code>tools/call</code>.</li>
@@ -254,21 +255,25 @@
 <p>The library crate can be embedded in other applications. The <a href="https://github.com/alexconrey/deckwatch">deckwatch</a> project uses <code>mcp_k8s</code> as a dependency for shared Kubernetes tool implementations.</p>
 <p>Library consumers depend with <code>default-features = false</code> and choose the k8s-openapi version feature in their own binary, e.g. <code>k8s-openapi = { version = "0.29", features = ["v1_33"] }</code>. The library doesn’t enable one, because k8s-openapi allows only one <code>v1_*</code> feature per build.</p>
 <h2 id="mcp-protocol"><a class="header" href="#mcp-protocol">MCP Protocol</a></h2>
-<p>mcp-k8s implements <a href="https://spec.modelcontextprotocol.io/">MCP specification version 2025-11-25</a> using JSON-RPC 2.0. It handles the following methods:</p>
+<p>mcp-k8s speaks MCP protocol revisions <a href="https://modelcontextprotocol.io/specification/2026-07-28">2026-07-28</a> and <a href="https://modelcontextprotocol.io/specification/2025-11-25">2025-11-25</a> side by side, over JSON-RPC 2.0. A request that carries its protocol version in <code>params._meta</code> is served statelessly per 2026-07-28; <code>initialize</code> and everything else is served per 2025-11-25. See <a href="./protocol.html">Protocol Support</a> for the details. It handles these methods:</p>
 <div class="table-wrapper">
 <table>
 <thead>
-<tr><th>Method</th><th>Description</th></tr>
+<tr><th>Method</th><th>Revisions</th><th>Description</th></tr>
 </thead>
 <tbody>
-<tr><td><code>initialize</code></td><td>Returns server info and capabilities (tools, resources, prompts)</td></tr>
-<tr><td><code>notifications/initialized</code></td><td>Acknowledges client initialization</td></tr>
-<tr><td><code>tools/list</code></td><td>Returns all available tool definitions (filtered by permissions)</td></tr>
-<tr><td><code>tools/call</code></td><td>Dispatches a tool call and returns the result</td></tr>
-<tr><td><code>resources/list</code></td><td>Lists available <code>k8s://</code> resource URIs</td></tr>
-<tr><td><code>resources/read</code></td><td>Reads a specific Kubernetes resource by URI</td></tr>
-<tr><td><code>prompts/list</code></td><td>Lists available diagnostic prompts</td></tr>
-<tr><td><code>prompts/get</code></td><td>Returns prompt messages for a given prompt name</td></tr>
+<tr><td><code>server/discover</code></td><td>2026-07-28</td><td>Supported versions, capabilities, instructions and server info</td></tr>
+<tr><td><code>initialize</code></td><td>2025-11-25</td><td>Returns server info and capabilities (tools, resources, prompts)</td></tr>
+<tr><td><code>notifications/initialized</code></td><td>2025-11-25</td><td>Acknowledges client initialization</td></tr>
+<tr><td><code>ping</code></td><td>2025-11-25</td><td>Keepalive</td></tr>
+<tr><td><code>tools/list</code></td><td>both</td><td>Returns all available tool definitions (filtered by permissions)</td></tr>
+<tr><td><code>tools/call</code></td><td>both</td><td>Dispatches a tool call and returns the result</td></tr>
+<tr><td><code>resources/list</code></td><td>both</td><td>2025-11-25: lists the <code>k8s://</code> URI templates; 2026-07-28: lists the bundled skills’ <code>SKILL.md</code> files</td></tr>
+<tr><td><code>resources/templates/list</code></td><td>2026-07-28</td><td>Lists the <code>k8s://</code> URI templates</td></tr>
+<tr><td><code>resources/read</code></td><td>both</td><td>Reads a specific Kubernetes resource by URI</td></tr>
+<tr><td><code>prompts/list</code></td><td>both</td><td>Lists available diagnostic prompts</td></tr>
+<tr><td><code>prompts/get</code></td><td>both</td><td>Returns prompt messages for a given prompt name</td></tr>
+<tr><td><code>skills/list</code>, <code>skills/get</code>, <code>resources/directory/read</code></td><td>2026-07-28</td><td>The <a href="./skills.html">Skills</a> extension: the bundled skills</td></tr>
 </tbody>
 </table>
 </div>

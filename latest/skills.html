@@ -36,10 +36,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-4d28a36f.js";
+            window.path_to_searchindex_js = "searchindex-c0678842.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-99a3ff84.js"></script>
+        <script src="toc-b206b855.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -225,10 +225,12 @@ URI of its <code>SKILL.md</code>), <code>resources/read</code> of <code>skill://
 </ul>
 <p>Hosts verify every file they read against the manifest, and an approval of a
 skill is bound to its digests, so a changed skill asks for approval again.</p>
-<p>The <code>mcp-k8s</code> server doesn’t speak protocol 2026-07-28 yet (tracked in
-<a href="https://github.com/alexconrey/mcp-k8s/issues/47">#47</a>). Until it does, the
-skills are available to library embedders, and their sources can be read in
-the repository.</p>
+<p>The <code>mcp-k8s</code> server serves the bundled skills this way to clients that speak
+protocol 2026-07-28, on stdio and over HTTP (see
+<a href="./protocol.html">Protocol Support</a>): <code>server/discover</code> declares the extension,
+and the results carry <code>ttlMs: 300000</code> and <code>cacheScope: "public"</code>. Clients on
+2025-11-25 (the <code>initialize</code> handshake) don’t see the extension, since
+extensions are part of the protocol from 2026-07-28.</p>
 <h2 id="serving-skills-from-an-embedding-application"><a class="header" href="#serving-skills-from-an-embedding-application">Serving skills from an embedding application</a></h2>
 <p><code>mcp_k8s::skills::SkillRegistry</code> holds the skills and answers the extension’s
 requests with pure functions: no I/O and no global state.</p>
@@ -266,9 +268,14 @@ registry.remove("rds-provision");
 is the skill <code>provision</code> at <code>skill://plugins/rds/provision/SKILL.md</code>, and
 <code>skill://plugins</code> and <code>skill://plugins/rds</code> are directories. One skill’s
 directory can’t contain another registered skill.</p>
-<p><strong>Serving requests.</strong> Declare the capability in your <code>server/discover</code> result,
-route the extension’s methods to the registry, and add the skills to
-<code>resources/list</code>:</p>
+<p><strong>Serving requests.</strong> <code>SkillRegistry</code> implements <code>mcp_k8s::mcp::Extension</code>,
+so with the library’s protocol helpers it’s one line: put it in your
+<code>Extensions</code> list (<code>Extensions::new().with(registry)</code>), which declares it in
+<code>server/discover</code>, routes its requests and lists its <code>SKILL.md</code> files (see
+<a href="./protocol.html#for-library-users">Protocol Support</a>); the <code>mcp-k8s</code> binary
+does exactly that. By hand: declare the capability in your
+<code>server/discover</code> result, route the extension’s methods to the registry, and
+add the skills to <code>resources/list</code>:</p>
 <pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
 </span>use mcp_k8s::skills::SkillRegistry;
