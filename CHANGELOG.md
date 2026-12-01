@@ -35,14 +35,14 @@ release workflow refuses a tag that doesn't match `Cargo.toml`,
   - The library now depends on `sha2` (its dependencies were already in the
     graph) and uses `serde-saphyr`, already in the graph through kube.
   - The `mcp-k8s` server serves the skills once it speaks protocol revision
-    2026-07-28 (#47).
+    2026-07-28 (#47). (#48)
 - **Two bundled skills:** `troubleshoot-workload`, a read-only triage of a
   failing Deployment, StatefulSet, DaemonSet, Job or Pod (`CrashLoopBackOff`,
   `ImagePullBackOff`, `OOMKilled`, `Pending`, probe failures, failed Jobs),
   and `safe-rollout`, for changing an image or configuration with pre-flight
-  checks, a watched rollout, verification and a rollback on failure.
+  checks, a watched rollout, verification and a rollback on failure. (#48)
 - `get_pod_logs` takes `previous: true` to read the logs of a container's
-  previous, terminated instance, for example in `CrashLoopBackOff`.
+  previous, terminated instance, for example in `CrashLoopBackOff`. (#48)
 
 ### Changed
 
