@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-598a6e47.js";
+            window.path_to_searchindex_js = "../searchindex-c38f3c93.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-b206b855.js"></script>
@@ -245,7 +245,8 @@
 <tr><td><code>revision_history_limit</code></td><td>integer</td><td>No</td><td></td></tr>
 <tr><td><code>progress_deadline_seconds</code></td><td>integer</td><td>No</td><td></td></tr>
 <tr><td><code>selector</code></td><td>object</td><td>No</td><td>Pod selector labels (default <code>{app: &lt;name&gt;}</code>)</td></tr>
-<tr><td><code>pod_annotations</code></td><td>object</td><td>No</td><td>Pod template annotations</td></tr>
+<tr><td><code>annotations</code></td><td>object</td><td>No</td><td>Annotations on the Deployment itself (<code>metadata.annotations</code>), not on its pods</td></tr>
+<tr><td><code>pod_annotations</code></td><td>object</td><td>No</td><td>Annotations on the pod template (<code>spec.template.metadata.annotations</code>), which every pod gets</td></tr>
 </tbody>
 </table>
 </div>
@@ -268,6 +269,11 @@
 </code></pre>
 <h3 id="update_deployment"><a class="header" href="#update_deployment">update_deployment</a></h3>
 <p>Update (strategic merge patch) an existing Deployment. Preferred over <code>apply_manifest</code>. It takes the same fields as <code>create_deployment</code>, all optional, plus <code>container</code> (which container the single-container fields change). Only the given fields change. See <a href="./pod-template.html#updates">Updates</a>.</p>
+<p><code>annotations</code> and <code>pod_annotations</code> change different objects:</p>
+<ul>
+<li><code>annotations</code> are the Deployment’s own (<code>metadata.annotations</code>). They merge: keys given are added or replaced, other keys are kept, and a <code>null</code> value removes that key. The pod template doesn’t change, so the pods aren’t replaced. An update can set <code>annotations</code> alone.</li>
+<li><code>pod_annotations</code> are the pod template’s (<code>spec.template.metadata.annotations</code>). They merge too, and changing them rolls the pods, like an image change.</li>
+</ul>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -284,10 +290,33 @@
 <tr><td><code>container</code></td><td>string</td><td>No</td><td>Target container (default: the one named after the Deployment, or the only one)</td></tr>
 <tr><td><em>any pod template field</em></td><td></td><td>No</td><td><code>resources</code>, <code>volumes</code>, <code>volume_mounts</code>, <code>security_context</code>, <code>tolerations</code>, <code>affinity</code>, <code>init_containers</code>, …</td></tr>
 <tr><td><code>strategy</code>, <code>min_ready_seconds</code>, <code>revision_history_limit</code>, <code>progress_deadline_seconds</code></td><td></td><td>No</td><td>Rollout settings</td></tr>
+<tr><td><code>annotations</code></td><td>object</td><td>No</td><td>The Deployment’s own annotations (<code>metadata.annotations</code>), merged; a <code>null</code> value removes a key. No rollout</td></tr>
+<tr><td><code>pod_annotations</code></td><td>object</td><td>No</td><td>Pod template annotations (<code>spec.template.metadata.annotations</code>), merged. Rolls the pods</td></tr>
 </tbody>
 </table>
 </div>
-<p>The patch is dry-run and its result checked against the guardrails before it is written. That means an update also can’t modify a Deployment that already breaks the policy.</p>
+<p>The patch, <code>annotations</code> included, is dry-run and its result checked against the guardrails before it is written, then sent once with the dry run’s <code>resourceVersion</code>. That means an update also can’t modify a Deployment that already breaks the policy.</p>
+<p>Example: add one annotation to the Deployment and remove another, without restarting any pods.</p>
+<pre><code class="language-json">{
+  "namespace": "default",
+  "name": "my-app",
+  "annotations": { "example.com/backup": "enabled", "example.com/legacy-flag": null }
+}
+</code></pre>
+<h3 id="update_deployment_annotations"><a class="header" href="#update_deployment_annotations">update_deployment_annotations</a></h3>
+<p>Set annotations on a Deployment’s <strong>pod template</strong> (<code>spec.template.metadata.annotations</code>), not on the Deployment itself. Every pod gets them, and changing them rolls the pods, like an image change. Keys given are added or replaced and keys left out are kept (strategic merge), so this tool can’t remove a key. For the Deployment’s own annotations (<code>metadata.annotations</code>), use <code>update_deployment</code> with <code>annotations</code>. The result is dry-run and checked against the guardrails before it is written.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr>
+</thead>
+<tbody>
+<tr><td><code>namespace</code></td><td>string</td><td>Yes</td><td>Kubernetes namespace</td></tr>
+<tr><td><code>name</code></td><td>string</td><td>Yes</td><td>Deployment name</td></tr>
+<tr><td><code>annotations</code></td><td>object</td><td>Yes</td><td>Pod template annotations to add or replace, as string values</td></tr>
+</tbody>
+</table>
+</div>
 <h3 id="delete_deployment"><a class="header" href="#delete_deployment">delete_deployment</a></h3>
 <p>Delete a deployment by name from a namespace.</p>
 <div class="table-wrapper">

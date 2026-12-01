@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-598a6e47.js";
+            window.path_to_searchindex_js = "../searchindex-c38f3c93.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-b206b855.js"></script>
@@ -249,7 +249,7 @@
 }
 </code></pre>
 <h3 id="update_statefulset"><a class="header" href="#update_statefulset">update_statefulset</a></h3>
-<p>Update (patch) an existing StatefulSet: <code>replicas</code>, <code>update_strategy</code>, <code>persistent_volume_claim_retention_policy</code>, <code>min_ready_seconds</code>, <code>revision_history_limit</code>, and any pod template field (<code>image</code>, <code>env</code>, <code>resources</code>, probes, …). <code>container</code> picks the target container. The result is dry-run and checked against the guardrails before it is written (see <a href="./pod-template.html#updates">Updates</a>).</p>
+<p>Update (patch) an existing StatefulSet: <code>replicas</code>, <code>update_strategy</code>, <code>persistent_volume_claim_retention_policy</code>, <code>min_ready_seconds</code>, <code>revision_history_limit</code>, its own <code>annotations</code>, and any pod template field (<code>image</code>, <code>env</code>, <code>resources</code>, probes, …). <code>container</code> picks the target container. The result is dry-run and checked against the guardrails before it is written (see <a href="./pod-template.html#updates">Updates</a>).</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -260,6 +260,7 @@
 <tr><td><code>name</code></td><td>string</td><td>Yes</td><td>StatefulSet name</td></tr>
 <tr><td><code>image</code></td><td>string</td><td>No</td><td>New container image</td></tr>
 <tr><td><code>replicas</code></td><td>integer</td><td>No</td><td>New replica count</td></tr>
+<tr><td><code>annotations</code></td><td>object</td><td>No</td><td>The StatefulSet’s own annotations (<code>metadata.annotations</code>), merged; a <code>null</code> value removes a key. Not the pods’ (<code>pod_annotations</code>)</td></tr>
 <tr><td><em>other fields</em></td><td></td><td>No</td><td>As above</td></tr>
 </tbody>
 </table>
@@ -325,7 +326,7 @@
 </div>
 <p>Node agents often need <code>hostPath</code>, <code>hostNetwork</code> or privileged mode. Those are rejected unless the operator enables <code>--allow-host-path</code>, <code>--allow-host-namespaces</code> or <code>--allow-privileged</code>. With the flag set, this tool can express them.</p>
 <h3 id="update_daemonset"><a class="header" href="#update_daemonset">update_daemonset</a></h3>
-<p>Patch a DaemonSet: <code>update_strategy</code>, <code>min_ready_seconds</code>, <code>revision_history_limit</code>, and any pod template field. The result is dry-run and checked against the guardrails, so an image change on an existing privileged DaemonSet is refused unless the operator allows privileged workloads.</p>
+<p>Patch a DaemonSet: <code>update_strategy</code>, <code>min_ready_seconds</code>, <code>revision_history_limit</code>, its own <code>annotations</code>, and any pod template field. The result is dry-run and checked against the guardrails, so an image change on an existing privileged DaemonSet is refused unless the operator allows privileged workloads.</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -335,6 +336,7 @@
 <tr><td><code>namespace</code></td><td>string</td><td>Yes</td><td>Kubernetes namespace</td></tr>
 <tr><td><code>name</code></td><td>string</td><td>Yes</td><td>DaemonSet name</td></tr>
 <tr><td><code>image</code></td><td>string</td><td>No</td><td>New container image</td></tr>
+<tr><td><code>annotations</code></td><td>object</td><td>No</td><td>The DaemonSet’s own annotations (<code>metadata.annotations</code>), merged; a <code>null</code> value removes a key. Not the pods’ (<code>pod_annotations</code>)</td></tr>
 <tr><td><em>other fields</em></td><td></td><td>No</td><td>As above</td></tr>
 </tbody>
 </table>
@@ -403,7 +405,7 @@
 </table>
 </div>
 <h3 id="update_cronjob"><a class="header" href="#update_cronjob">update_cronjob</a></h3>
-<p>Update (patch) an existing CronJob: <code>schedule</code>, <code>suspend</code>, <code>time_zone</code>, <code>concurrency_policy</code>, history limits, job settings, and any pod template field (<code>image</code>, <code>env</code>, …). The result is dry-run and checked against the guardrails before it is written.</p>
+<p>Update (patch) an existing CronJob: <code>schedule</code>, <code>suspend</code>, <code>time_zone</code>, <code>concurrency_policy</code>, history limits, job settings, its own <code>annotations</code>, and any pod template field (<code>image</code>, <code>env</code>, …). The result is dry-run and checked against the guardrails before it is written.</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -415,6 +417,7 @@
 <tr><td><code>schedule</code></td><td>string</td><td>No</td><td>New cron schedule expression</td></tr>
 <tr><td><code>suspend</code></td><td>boolean</td><td>No</td><td>Whether to suspend the cronjob</td></tr>
 <tr><td><code>image</code></td><td>string</td><td>No</td><td>New container image</td></tr>
+<tr><td><code>annotations</code></td><td>object</td><td>No</td><td>The CronJob’s own annotations (<code>metadata.annotations</code>), merged; a <code>null</code> value removes a key. Not the pods’ (<code>pod_annotations</code>)</td></tr>
 <tr><td><em>other fields</em></td><td></td><td>No</td><td>As above</td></tr>
 </tbody>
 </table>
