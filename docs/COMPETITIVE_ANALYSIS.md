@@ -1,6 +1,10 @@
 # Kubernetes MCP Server: Competitive Analysis
 
-*Last updated: July 2026*
+*Last updated: July 2026. This is a dated snapshot: counts, competitors, gaps
+and priorities are as of then (see the [CHANGELOG](../CHANGELOG.md) for what
+has shipped since). Only its observability claims about mcp-k8s have been
+corrected: it exports OpenTelemetry traces, metrics and logs over OTLP, and has
+had no Prometheus endpoint since v0.8.0.*
 
 ## 1. Executive Summary
 
@@ -19,8 +23,8 @@ from Azure, Alibaba Cloud, and Red Hat/containers.
 - **Strongest security posture**: granular per-resource action permissions,
   bearer auth, TLS, secret decode controls, namespace allowlisting, and tools
   hidden from LLM tool lists when disabled
-- **Production-grade observability**: Prometheus metrics with latency
-  histograms, structured JSON logging, trace IDs
+- **Production-grade observability**: OpenTelemetry traces, metrics (a
+  latency histogram) and logs over OTLP, structured JSON logging, trace IDs
 - **Embeddable as a library**: the `mcp_k8s` crate can be used in other Rust
   applications for tool definitions and dispatch
 
@@ -91,7 +95,7 @@ wrapping.
 
 | Feature | mcp-k8s | containers/ k8s-mcp | Flux159/ mcp-server-k8s | rohitg00/ kubectl-mcp | strowk/ mcp-k8s-go | silenceper/ mcp-k8s |
 |---------|---------|---------------------|--------------------------|------------------------|---------------------|---------------------|
-| **Prometheus metrics** | Yes | OpenTelemetry | OpenTelemetry | No | No | No |
+| **Metrics** | OpenTelemetry (OTLP) | OpenTelemetry | OpenTelemetry | No | No | No |
 | **Structured JSON logging** | Yes | Yes (redacted) | No | No | No | No |
 | **Trace IDs** | Yes | OpenTelemetry | OpenTelemetry | No | No | No |
 | **Swagger UI** | Yes | No | No | No | No | No |

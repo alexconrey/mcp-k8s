@@ -12,6 +12,7 @@
 //! variables, and off unless an OTLP endpoint is set.
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use mcp_k8s::telemetry::{semconv, W3cTraceContext};
 use opentelemetry::propagation::TextMapPropagator;
@@ -276,7 +277,8 @@ fn env_var(name: &str) -> Option<String> {
 }
 
 /// The SDK's resource (`OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`) with
-/// `service.name=mcp-k8s` and `service.version` unless those set them.
+/// `service.name=mcp-k8s`, `service.version` and `service.instance.id` (see
+/// [`default_instance_id`]) unless those set them.
 fn resource() -> Resource {
     let detected = Resource::builder().build();
     let mut builder = Resource::builder();
@@ -293,7 +295,44 @@ fn resource() -> Resource {
         builder =
             builder.with_attribute(KeyValue::new("service.version", env!("CARGO_PKG_VERSION")));
     }
+    if let Some(id) = default_instance_id(&detected, env_var) {
+        builder = builder.with_attribute(KeyValue::new(SERVICE_INSTANCE_ID, id));
+    }
     builder.build()
+}
+
+/// The resource attribute that tells replicas apart. Prometheus's OTLP
+/// receiver turns it into the `instance` label.
+const SERVICE_INSTANCE_ID: &str = "service.instance.id";
+
+/// `service.instance.id`, unless `detected` (the SDK's resource, which holds
+/// what `OTEL_RESOURCE_ATTRIBUTES` sets) has one: `POD_NAME` (the Helm chart
+/// and the Kustomize manifests set it from the downward API), else
+/// `HOSTNAME`, else a random UUID chosen once per process. Replicas exporting
+/// to the same backend need different ids, or their series overwrite each
+/// other. A blank value counts as unset, because it can't tell replicas
+/// apart.
+fn default_instance_id(
+    detected: &Resource,
+    get: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    static RANDOM: OnceLock<String> = OnceLock::new();
+    let explicit = detected
+        .get(&Key::from_static_str(SERVICE_INSTANCE_ID))
+        .is_some_and(|id| !id.as_str().trim().is_empty());
+    if explicit {
+        return None;
+    }
+    let id = ["POD_NAME", "HOSTNAME"]
+        .into_iter()
+        .filter_map(get)
+        .find(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| {
+            RANDOM
+                .get_or_init(|| uuid::Uuid::new_v4().to_string())
+                .clone()
+        });
+    Some(id)
 }
 
 /// `MetricsLayer` creates instruments without a unit or buckets, so this view
@@ -488,5 +527,88 @@ mod tests {
             ("OTEL_SDK_DISABLED", "TRUE"),
         ]));
         assert_eq!(s, Signals::default());
+    }
+
+    /// What `OTEL_RESOURCE_ATTRIBUTES` sets: `attributes` only.
+    fn attributes(attributes: &[(&'static str, &'static str)]) -> Resource {
+        Resource::builder_empty()
+            .with_attributes(attributes.iter().map(|(k, v)| KeyValue::new(*k, *v)))
+            .build()
+    }
+
+    fn no_attributes() -> Resource {
+        attributes(&[])
+    }
+
+    const POD_AND_HOST: [(&str, &str); 2] =
+        [("POD_NAME", "mcp-k8s-7c9d-x2v4p"), ("HOSTNAME", "host")];
+
+    #[test]
+    fn an_explicit_instance_id_wins() {
+        let explicit = attributes(&[(SERVICE_INSTANCE_ID, "replica-a")]);
+        assert_eq!(default_instance_id(&explicit, env(&POD_AND_HOST)), None);
+        assert_eq!(default_instance_id(&explicit, env(&[])), None);
+        // A blank one can't tell replicas apart, so it counts as unset.
+        let blank = attributes(&[(SERVICE_INSTANCE_ID, " ")]);
+        assert_eq!(
+            default_instance_id(&blank, env(&POD_AND_HOST)).as_deref(),
+            Some("mcp-k8s-7c9d-x2v4p")
+        );
+        // Other attributes don't count.
+        let others = attributes(&[
+            ("k8s.pod.name", "mcp-k8s-7c9d-x2v4p"),
+            ("service.name", "x"),
+        ]);
+        assert_eq!(
+            default_instance_id(&others, env(&[("HOSTNAME", "host")])).as_deref(),
+            Some("host")
+        );
+    }
+
+    #[test]
+    fn the_instance_id_is_the_pod_name_then_the_hostname() {
+        assert_eq!(
+            default_instance_id(&no_attributes(), env(&POD_AND_HOST)).as_deref(),
+            Some("mcp-k8s-7c9d-x2v4p")
+        );
+        assert_eq!(
+            default_instance_id(&no_attributes(), env(&[("HOSTNAME", "host")])).as_deref(),
+            Some("host")
+        );
+        // A blank POD_NAME counts as unset.
+        assert_eq!(
+            default_instance_id(
+                &no_attributes(),
+                env(&[("POD_NAME", " "), ("HOSTNAME", "host")])
+            )
+            .as_deref(),
+            Some("host")
+        );
+    }
+
+    #[test]
+    fn without_a_pod_name_or_hostname_the_instance_id_is_a_uuid_for_the_process() {
+        let id = default_instance_id(&no_attributes(), env(&[])).unwrap();
+        let uuid = uuid::Uuid::parse_str(&id).unwrap();
+        assert_eq!(uuid.get_version(), Some(uuid::Version::Random), "{id}");
+        // Chosen once: every call, so every signal, gets the same one.
+        assert_eq!(
+            default_instance_id(&no_attributes(), env(&[("POD_NAME", ""), ("HOSTNAME", "")])),
+            Some(id)
+        );
+    }
+
+    #[test]
+    fn the_resource_has_an_instance_id() {
+        // POD_NAME or HOSTNAME if the environment running the tests sets one,
+        // else this process's UUID, unless OTEL_RESOURCE_ATTRIBUTES sets one.
+        let key = Key::from_static_str(SERVICE_INSTANCE_ID);
+        let id = resource().get(&key);
+        assert!(
+            id.as_ref().is_some_and(|id| !id.as_str().trim().is_empty()),
+            "{id:?}"
+        );
+        // The same in every resource the process builds.
+        assert_eq!(resource().get(&key), id);
     }
 }

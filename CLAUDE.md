@@ -255,10 +255,13 @@ instruments itself with `telemetry::ToolCall`; inside a running `ToolCall`
 (the binary wraps every known tool in one; deckwatch can too) it reports into
 it instead, so a call never gets two spans. The binary exports over OTLP
 http/protobuf when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, and drains and
-flushes on SIGTERM/SIGINT. Spans carry `mcp_k8s.request_id` always and
-`trace_id` when exporting. Structured JSON logging via `--log-format json`;
-logs go to stderr in stdio mode. The Telemetry page in `docs/src/` lists
-every name.
+flushes on SIGTERM/SIGINT. Its resource (`otel::resource`) defaults
+`service.instance.id` to `POD_NAME`, else `HOSTNAME`, else a per-process
+UUID (`OTEL_RESOURCE_ATTRIBUTES` wins): replicas exporting to one backend
+need distinct ids, or their series overwrite each other. Spans carry
+`mcp_k8s.request_id` always and `trace_id` when exporting. Structured JSON
+logging via `--log-format json`; logs go to stderr in stdio mode. The
+Telemetry page in `docs/src/` lists every name.
 
 ## Library consumers (deckwatch)
 
@@ -400,6 +403,7 @@ mcp-k8s --http --tls-cert /path/cert.pem --tls-key /path/key.pem
 | — | `RUST_LOG` | `info` | Console log level |
 | — | `OTEL_EXPORTER_OTLP_ENDPOINT` | (none: off) | OTLP http/protobuf collector; other standard `OTEL_*` variables apply (protocol, headers, service name, resource attributes, sampler, `*_EXPORTER=none`, `OTEL_SDK_DISABLED`) |
 | — | `MCP_K8S_OTEL_FILTER` | `info` | `EnvFilter` for spans and logs exported over OTLP |
+| — | `POD_NAME`, `HOSTNAME` | (unset) | OTLP `service.instance.id`, in that order, else a per-process UUID; `OTEL_RESOURCE_ATTRIBUTES` wins |
 
 ## Security posture
 
@@ -622,7 +626,7 @@ CI workflow (build, test, clippy, fmt) runs against them before merge.
 
 ```bash
 cargo build --release       # Build
-cargo test                  # 627 unit + 53 binary (router, telemetry, HTTP, protocol) + 12 integration + 36 guardrail + 15 namespace-allowlist + 8 skills + 9 typed-tool tests
+cargo test                  # 627 unit + 57 binary (router, telemetry, HTTP, protocol) + 12 integration + 36 guardrail + 15 namespace-allowlist + 8 skills + 9 typed-tool tests
 cargo test --no-default-features  # Same tests without `server` (what deckwatch compiles)
 cargo test --test k3s_integration -- --ignored --test-threads=2  # 13 k3s tests (needs Docker), as CI runs them
 cargo test --test k3s_workloads -- --ignored --test-threads=1  # k3s typed-tool and guardrail tests, as CI runs them
@@ -686,8 +690,12 @@ Gaps to cover yourself:
   kubeconfig. (The `cluster.rs` tests used to, behind `#[ignore]`; they now use
   a mock client and run in plain `cargo test`.) Keep it that way: tests that
   need a cluster use testcontainers k3s, never `Client::try_default()`.
-- **The `default` ruleset has no required status checks**, so red CI doesn't
-  block a merge. Check `gh pr checks` is green before handing a PR over.
+- **Required status checks:** the `default` ruleset on `main` requires
+  `check`, `msrv`, `deny (bans licenses sources)`, `docker-build` and `k3s`
+  (`gh api repos/alexconrey/mcp-k8s/rulesets` shows the current list).
+  `manifests` isn't required, and `semver` and `deny (advisories)` are
+  warn-only, so a red one doesn't block a merge. Check `gh pr checks` is all
+  green before handing a PR over. Changing the list is a ruleset change.
 
 ### Dependencies and advisories
 
@@ -809,6 +817,11 @@ Hardening defaults and rules to keep when editing the chart or manifests:
 - **NetworkPolicy** (`networkPolicy.enabled`, off by default): ingress only to
   the MCP port from configured sources; egress only to the API server, DNS
   and the OTLP endpoint from `otel.endpoint`.
+- **`POD_NAME`** (the default `service.instance.id`, see Telemetry): the
+  chart and the Kustomize base set it from the downward API, first in `env`
+  so later values can use `$(POD_NAME)`. The chart leaves it out when
+  `extraEnv` or `otel.extraEnv` set it (`mcp-k8s.setPodName`): a duplicate
+  env name fails server-side apply.
 - Validate with `helm lint helm/mcp-k8s`, `helm template` (default,
   `rbac.readOnly=true`, `networkPolicy.enabled=true`) and
   `kustomize build helm/charts/mcp-k8s{,/read-only,/network-policy}`. Runtime

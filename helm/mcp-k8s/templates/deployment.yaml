@@ -33,6 +33,14 @@ spec:
             - /mcp-k8s
             - --http
           env:
+            {{- if include "mcp-k8s.setPodName" . }}
+            # The default OpenTelemetry service.instance.id, so replicas'
+            # telemetry stays apart. First, so later values can use $(POD_NAME).
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- end }}
             {{- if .Values.namespaces }}
             - name: MCP_K8S_NAMESPACES
               value: {{ join "," .Values.namespaces | quote }}

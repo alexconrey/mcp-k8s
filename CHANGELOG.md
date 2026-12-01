@@ -149,6 +149,27 @@ release workflow refuses a tag that doesn't match `Cargo.toml`,
   with Rust 1.100 (was 1.99). The MSRV (`rust-version = "1.95"`) is unchanged.
   (#46)
 
+### Fixed
+
+- **Each replica's OpenTelemetry export has its own `service.instance.id`.**
+  The binary set none, so replicas exporting metrics to the same Prometheus
+  OTLP receiver produced the same series (the receiver makes the attribute
+  the `instance` label) and overwrote each other's values. The binary now
+  sets it on traces, metrics and logs to `POD_NAME`, else `HOSTNAME`, else a
+  random UUID chosen at startup. A `service.instance.id` set in
+  `OTEL_RESOURCE_ATTRIBUTES` (Helm `otel.resourceAttributes`) still wins. The
+  Helm chart and the Kustomize manifests set `POD_NAME` from the downward
+  API; the chart leaves it out when `extraEnv` or `otel.extraEnv` already
+  set it, because a duplicate variable fails server-side apply. (#51)
+
+### Internal
+
+- `CLAUDE.md` lists the status checks the `main` ruleset requires (`check`,
+  `msrv`, `deny (bans licenses sources)`, `docker-build` and `k3s`); it said
+  there were none. `docs/COMPETITIVE_ANALYSIS.md` is marked as a July 2026
+  snapshot, and its observability claims are corrected (OpenTelemetry over
+  OTLP, no Prometheus endpoint). (#51)
+
 ## [0.7.0] - 2026-11-25
 
 Security hardening: secret values opt-in and redacted everywhere, the

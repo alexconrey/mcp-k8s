@@ -57,6 +57,9 @@ http:
 #       value: "true"
 #     - name: MCP_K8S_ALLOW_CUSTOM_RESOURCE_GROUPS
 #       value: "cert-manager.io"
+# The chart always sets POD_NAME (the pod's name, from the downward API; the
+# default OpenTelemetry service.instance.id) unless you set it here or in
+# otel.extraEnv. Values can refer to it as $(POD_NAME).
 extraEnv: []
 
 # Requests and limits for the mcp-k8s container. The server is a small static
