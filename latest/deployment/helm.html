@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-e5003110.js";
+            window.path_to_searchindex_js = "../searchindex-4d28a36f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-99a3ff84.js"></script>
@@ -418,7 +418,9 @@ pin the API server with its endpoint IPs and ports (6443 on kubeadm and k3s,
 <h3 id="opentelemetry"><a class="header" href="#opentelemetry">OpenTelemetry</a></h3>
 <p>OTLP export of traces, the <code>mcp.server.operation.duration</code> metric and logs
 (see <a href="../telemetry.html">Telemetry</a>). Nothing is exported while <code>otel.endpoint</code>
-is empty.</p>
+is empty. The chart has no Prometheus scrape configuration: the server has no
+<code>/metrics</code> endpoint since v0.8.0. To send the metric straight to Prometheus,
+see <a href="../telemetry.html#getting-the-histogram-into-prometheus">Getting the histogram into Prometheus</a>.</p>
 <div class="table-wrapper">
 <table>
 <thead>

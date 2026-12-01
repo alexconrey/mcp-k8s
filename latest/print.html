@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-e5003110.js";
+            window.path_to_searchindex_js = "searchindex-4d28a36f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-99a3ff84.js"></script>
@@ -191,7 +191,6 @@
 <li><strong>MCP resources</strong> – <code>resources/list</code> and <code>resources/read</code> support for direct resource access via <code>k8s://</code> URIs (pods, deployments, services, configmaps, secrets, statefulsets, daemonsets, jobs, cronjobs, ingresses, nodes, namespaces).</li>
 <li><strong>MCP prompts</strong> – Built-in diagnostic prompts (<code>diagnose-pod</code>, <code>review-namespace-rbac</code>, <code>cluster-health-check</code>, <code>resource-usage-report</code>) that guide the AI through multi-step investigation workflows.</li>
 <li><strong>Agent Skills</strong> – Two bundled playbooks, <code>troubleshoot-workload</code> and <code>safe-rollout</code>, and a skills engine in the library for the MCP Skills extension, so applications that embed mcp-k8s can serve them and their own. See <a href="#skills">Skills</a>.</li>
-<li><strong>Prometheus metrics</strong> – <code>GET /metrics</code> endpoint exposing <code>mcp_requests_total</code>, <code>mcp_k8s_tool_calls_total</code>, and <code>mcp_k8s_tool_call_duration_seconds</code> with per-tool labels.</li>
 <li><strong>Fine-grained permission controls</strong> – Global and per-resource flags to disable create, update, or delete operations. Read operations are always allowed. Disabled tools are filtered from <code>tools/list</code> responses and rejected in <code>tools/call</code>.</li>
 <li><strong>Namespace allowlisting</strong> – Restrict tool operations to a set of allowed namespaces.</li>
 <li><strong>Token-efficient responses</strong> – Focused summary and detail types strip irrelevant fields from Kubernetes API responses, reducing context window consumption.</li>
@@ -218,14 +217,13 @@
 │                 │http │  ┌──────────┐    ┌───────────────────┐   │
 └─────────────────┘     │  │ Resource │    │   K8sClient       │   │
                         │  │ Modules  │───▶│   (kube-rs)       │──▶│ K8s API
-┌─────────────────┐     │  │ (49)     │    └───────────────────┘   │
-│  Prometheus     │────▶│  └──────────┘                            │
-│                 │/metrics                                        │
-└─────────────────┘     │  Endpoints:                              │
+                        │  │ (49)     │    └───────────────────┘   │
+                        │  └──────────┘                            │
+                        │                                          │
+                        │  Endpoints:                              │
                         │  POST /mcp      — JSON-RPC               │
                         │  POST /mcp/sse  — SSE transport          │
                         │  GET  /healthz  — health check           │
-                        │  GET  /metrics  — Prometheus             │
                         │  GET  /swagger-ui — API docs             │
                         └──────────────────────────────────────────┘
 </code></pre>
@@ -393,7 +391,6 @@ docker run --rm \
 <tr><td><code>/mcp</code></td><td>POST</td><td>MCP JSON-RPC 2.0 endpoint</td></tr>
 <tr><td><code>/mcp/sse</code></td><td>POST</td><td>MCP JSON-RPC 2.0 via Server-Sent Events (SSE) transport</td></tr>
 <tr><td><code>/healthz</code></td><td>GET</td><td>Health check (returns <code>ok</code>)</td></tr>
-<tr><td><code>/metrics</code></td><td>GET</td><td>Prometheus metrics (request counts, tool call durations)</td></tr>
 <tr><td><code>/swagger-ui</code></td><td>GET</td><td>OpenAPI / Swagger UI</td></tr>
 <tr><td><code>/openapi.json</code></td><td>GET</td><td>OpenAPI JSON spec</td></tr>
 </tbody>
@@ -546,7 +543,7 @@ mcp-k8s --http \
 <tr><th>Flag</th><th>Env Var</th><th>Default</th><th>Description</th></tr>
 </thead>
 <tbody>
-<tr><td><code>--auth-token</code></td><td><code>AUTH_TOKEN</code></td><td><em>(none)</em></td><td>When set, all HTTP requests (except <code>/healthz</code>, <code>/metrics</code>, <code>/swagger-ui</code>, and <code>/openapi.json</code>) must include an <code>Authorization: Bearer &lt;token&gt;</code> header. Unauthorized requests receive a 401 response. Prefer <code>AUTH_TOKEN</code> or <code>--auth-token-file</code>: command-line arguments are visible through <code>ps</code>.</td></tr>
+<tr><td><code>--auth-token</code></td><td><code>AUTH_TOKEN</code></td><td><em>(none)</em></td><td>When set, all HTTP requests (except <code>/healthz</code>, <code>/swagger-ui</code>, and <code>/openapi.json</code>) must include an <code>Authorization: Bearer &lt;token&gt;</code> header. Unauthorized requests receive a 401 response. Prefer <code>AUTH_TOKEN</code> or <code>--auth-token-file</code>: command-line arguments are visible through <code>ps</code>.</td></tr>
 <tr><td><code>--auth-token-file</code></td><td><code>AUTH_TOKEN_FILE</code></td><td><em>(none)</em></td><td>Read the token from a file (trailing newline stripped), e.g. a mounted Kubernetes Secret. An empty file is a startup error.</td></tr>
 </tbody>
 </table>
@@ -4656,8 +4653,9 @@ whatever OpenTelemetry version the application uses (see
 <li>The <strong><code>mcp-k8s</code> binary</strong> exports them over OTLP when you point it at a
 collector. Without an endpoint nothing is exported, and nothing changes
 apart from the extra log lines described below.</li>
-<li>The Prometheus <code>/metrics</code> endpoint keeps working as before (see
-<a href="#old-metric-names">Old metric names</a>).</li>
+<li>There is no Prometheus endpoint: v0.8.0 removed <code>/metrics</code> and the
+Prometheus metrics deprecated in v0.7.0 (see
+<a href="#removed-prometheus-metrics">Removed Prometheus metrics</a> to migrate).</li>
 </ul>
 <h2 id="turning-on-otlp-export"><a class="header" href="#turning-on-otlp-export">Turning on OTLP export</a></h2>
 <p>Set the standard OpenTelemetry environment variables:</p>
@@ -4887,15 +4885,79 @@ permission classification (<code>ActionPermissions::action_for_tool</code>): <co
 tools are labelled <code>exec</code>, the permission action that gates them is
 <code>update</code>. The rustdoc of
 <code>mcp_k8s::telemetry</code> has the details.</p>
-<h2 id="old-metric-names"><a class="header" href="#old-metric-names">Old metric names</a></h2>
-<p><strong>Deprecated in v0.7.0, removed in v0.8.0.</strong> The Prometheus metrics at
-<code>/metrics</code>, <code>mcp_k8s_tool_calls_total{tool,status}</code>,
-<code>mcp_k8s_tool_call_duration_seconds{tool}</code> (both from the library, also inside
-embedders) and <code>mcp_requests_total{method}</code> (binary), overlap with
-<code>mcp.server.operation.duration</code>, which carries the same information with
-semantic-convention names. They’re still emitted in 0.7.x, and their <code># HELP</code>
-text says they’re deprecated. Move dashboards and alerts to the OTel metric
-(export with <code>OTEL_EXPORTER_OTLP_ENDPOINT</code>).</p>
+<h2 id="removed-prometheus-metrics"><a class="header" href="#removed-prometheus-metrics">Removed Prometheus metrics</a></h2>
+<p>v0.8.0 removed the Prometheus metrics deprecated in v0.7.0:</p>
+<ul>
+<li><code>mcp_k8s_tool_calls_total{tool,status}</code> and
+<code>mcp_k8s_tool_call_duration_seconds{tool}</code>, which the library recorded
+through the <code>metrics</code> crate (so embedders got them too);</li>
+<li><code>mcp_requests_total{method}</code>, from the binary.</li>
+</ul>
+<p>They were all that <code>GET /metrics</code> served, so the endpoint is gone too: it
+answers 404, or 401 when <code>--auth-token</code> is set. Remove scrape jobs for it.
+<code>mcp.server.operation.duration</code> carries the same information.</p>
+<h3 id="getting-the-histogram-into-prometheus"><a class="header" href="#getting-the-histogram-into-prometheus">Getting the histogram into Prometheus</a></h3>
+<p>Export it over OTLP, through an OpenTelemetry Collector or straight to
+Prometheus’s OTLP receiver (Prometheus 3, started with
+<code>--web.enable-otlp-receiver</code>):</p>
+<pre><code class="language-bash"># Metrics only, straight to Prometheus
+OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=http://prometheus.monitoring:9090/api/v1/otlp/v1/metrics \
+mcp-k8s --http
+</code></pre>
+<p>Prometheus names the histogram <code>mcp_server_operation_duration_seconds</code>
+(<code>_bucket</code>, <code>_sum</code> and <code>_count</code>) and replaces the dots in attribute names with
+underscores: <code>mcp_method_name</code>, <code>gen_ai_tool_name</code>, <code>error_type</code>,
+<code>mcp_k8s_action</code> and <code>mcp_k8s_decision</code>. A Collector’s Prometheus exporters
+use the same names.</p>
+<p>Prometheus takes the <code>job</code> label from <code>service.name</code> (<code>mcp-k8s</code>) and
+<code>instance</code> from <code>service.instance.id</code>, which mcp-k8s doesn’t set. A scrape
+used to label each pod; with more than one replica, give each pod its own
+<code>service.instance.id</code>, or their series collide. With the Helm chart, leave
+<code>otel.endpoint</code> empty and set:</p>
+<pre><code class="language-yaml">otel:
+  extraEnv:
+    - name: OTEL_EXPORTER_OTLP_METRICS_ENDPOINT
+      value: http://prometheus.monitoring:9090/api/v1/otlp/v1/metrics
+    - name: POD_NAME
+      valueFrom:
+        fieldRef:
+          fieldPath: metadata.name
+    - name: OTEL_RESOURCE_ATTRIBUTES
+      value: service.instance.id=$(POD_NAME)
+</code></pre>
+<h3 id="query-migration"><a class="header" href="#query-migration">Query migration</a></h3>
+<p><code>tool</code> is now <code>gen_ai_tool_name</code>, and <code>method</code> is <code>mcp_method_name</code>.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Before (v0.7)</th><th>After</th></tr>
+</thead>
+<tbody>
+<tr><td><code>sum by (tool)(rate(mcp_k8s_tool_calls_total[5m]))</code></td><td><code>sum by (gen_ai_tool_name)(rate(mcp_server_operation_duration_seconds_count{mcp_method_name="tools/call"}[5m]))</code></td></tr>
+<tr><td><code>…{status="ok"}</code></td><td><code>…{mcp_method_name="tools/call", error_type=""}</code></td></tr>
+<tr><td><code>…{status="error"}</code></td><td><code>…{mcp_method_name="tools/call", error_type!=""}</code></td></tr>
+<tr><td><code>…{status="denied"}</code></td><td><code>…{mcp_method_name="tools/call", mcp_k8s_decision="denied"}</code></td></tr>
+<tr><td><code>mcp_k8s_tool_call_duration_seconds{quantile="0.95"}</code></td><td><code>histogram_quantile(0.95, sum by (le, gen_ai_tool_name)(rate(mcp_server_operation_duration_seconds_bucket{mcp_method_name="tools/call"}[5m])))</code></td></tr>
+<tr><td><code>sum by (method)(rate(mcp_requests_total[5m]))</code></td><td><code>sum by (mcp_method_name)(rate(mcp_server_operation_duration_seconds_count[5m]))</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>What counts differently:</p>
+<ul>
+<li>The histogram counts requests, so tool calls are the series with
+<code>mcp_method_name="tools/call"</code>. Methods outside the conventions’ list are
+<code>_OTHER</code>, not the raw method name.</li>
+<li><code>error_type!=""</code> includes refusals (<code>permission_denied</code>), unknown tools
+(<code>unknown_tool</code>, without <code>gen_ai_tool_name</code>) and cancelled calls
+(<code>cancelled</code>); the old counter didn’t count the last two at all. Use
+<code>error_type="tool_error"</code> for tools that ran and failed.</li>
+<li><code>mcp_k8s_decision="denied"</code> also covers workload guardrail and namespace
+allowlist refusals, which the old counter recorded as <code>error</code>.</li>
+<li>The old duration was a summary, quantiles per process that can’t be
+aggregated across replicas, and it timed only the tool. The histogram
+times the whole request, and <code>histogram_quantile</code> aggregates it (buckets
+from 10 ms to 300 s).</li>
+</ul>
 <h2 id="audit-events"><a class="header" href="#audit-events">Audit events</a></h2>
 <p>Every tool call that writes, deletes or execs, and every denied call, also
 produces an <code>audit</code> event on the <code>tracing</code> target <code>mcp_k8s::audit</code>: the tool,
@@ -4979,7 +5041,7 @@ docker build -t mcp-k8s .
   -e AUTH_TOKEN=my-secret-token \
   ghcr.io/alexconrey/mcp-k8s:latest
 </code></pre>
-<p>When <code>AUTH_TOKEN</code> is set, all requests to <code>/mcp</code> and <code>/mcp/sse</code> must include an <code>Authorization: Bearer my-secret-token</code> header. The <code>/healthz</code>, <code>/metrics</code>, <code>/swagger-ui</code>, and <code>/openapi.json</code> endpoints remain unauthenticated. To keep the token out of the container’s environment, mount it as a file and pass <code>AUTH_TOKEN_FILE=/path/to/token</code>. Set <code>MCP_K8S_ALLOWED_HOSTS</code> to the host names clients use (see <a href="#browser-and-dns-rebinding-protection">Configuration</a>).</p>
+<p>When <code>AUTH_TOKEN</code> is set, all requests to <code>/mcp</code> and <code>/mcp/sse</code> must include an <code>Authorization: Bearer my-secret-token</code> header. The <code>/healthz</code>, <code>/swagger-ui</code>, and <code>/openapi.json</code> endpoints remain unauthenticated. To keep the token out of the container’s environment, mount it as a file and pass <code>AUTH_TOKEN_FILE=/path/to/token</code>. Set <code>MCP_K8S_ALLOWED_HOSTS</code> to the host names clients use (see <a href="#browser-and-dns-rebinding-protection">Configuration</a>).</p>
 <h3 id="tls--https-1"><a class="header" href="#tls--https-1">TLS / HTTPS</a></h3>
 <pre><code class="language-bash">docker run --rm \
   -v ~/.kube/config:/home/nonroot/.kube/config:ro \
@@ -5060,36 +5122,19 @@ http/protobuf. See <a href="#telemetry-1">Telemetry</a>.</p>
 <tr><td><code>/mcp</code></td><td>POST</td><td>MCP JSON-RPC 2.0 endpoint</td></tr>
 <tr><td><code>/mcp/sse</code></td><td>POST</td><td>MCP JSON-RPC 2.0 via Server-Sent Events transport</td></tr>
 <tr><td><code>/healthz</code></td><td>GET</td><td>Health check (returns <code>ok</code>)</td></tr>
-<tr><td><code>/metrics</code></td><td>GET</td><td>Prometheus metrics (<code>mcp_requests_total</code>, <code>mcp_k8s_tool_calls_total</code>, <code>mcp_k8s_tool_call_duration_seconds</code>)</td></tr>
 <tr><td><code>/swagger-ui</code></td><td>GET</td><td>OpenAPI / Swagger UI</td></tr>
 <tr><td><code>/openapi.json</code></td><td>GET</td><td>OpenAPI JSON spec</td></tr>
 </tbody>
 </table>
 </div>
-<h3 id="prometheus-metrics"><a class="header" href="#prometheus-metrics">Prometheus Metrics</a></h3>
-<p>The <code>/metrics</code> endpoint serves Prometheus-format metrics. Scrape it with your Prometheus instance to monitor request volume and tool call latency:</p>
-<pre><code class="language-yaml"># prometheus.yml scrape config
-scrape_configs:
-  - job_name: mcp-k8s
-    static_configs:
-      - targets: ['mcp-k8s:8080']
-</code></pre>
-<p>Exposed metrics:</p>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Metric</th><th>Type</th><th>Labels</th><th>Description</th></tr>
-</thead>
-<tbody>
-<tr><td><code>mcp_requests_total</code></td><td>Counter</td><td><code>method</code></td><td>Deprecated (removed in v0.8.0). Total MCP JSON-RPC requests by method</td></tr>
-<tr><td><code>mcp_k8s_tool_calls_total</code></td><td>Counter</td><td><code>tool</code>, <code>status</code></td><td>Deprecated (removed in v0.8.0). Total tool calls by tool name. <code>status</code> is <code>ok</code>, <code>error</code> or <code>denied</code> (blocked by permissions)</td></tr>
-<tr><td><code>mcp_k8s_tool_call_duration_seconds</code></td><td>Histogram</td><td><code>tool</code></td><td>Deprecated (removed in v0.8.0). Tool call duration in seconds</td></tr>
-</tbody>
-</table>
-</div>
-<p>These names are deprecated since v0.7.0 and will be removed in v0.8.0, in
-favour of the OpenTelemetry metric <code>mcp.server.operation.duration</code>, exported
-over OTLP (see <a href="#old-metric-names">Telemetry</a>).</p>
+<h3 id="metrics-1"><a class="header" href="#metrics-1">Metrics</a></h3>
+<p>There is no <code>/metrics</code> endpoint to scrape: v0.8.0 removed it along with the
+Prometheus metrics it served. The server’s metric is the OpenTelemetry
+histogram <code>mcp.server.operation.duration</code>, exported over OTLP (see
+<a href="#opentelemetry-export">OpenTelemetry export</a>). To chart it in Prometheus,
+send it to Prometheus’s OTLP receiver or through a Collector;
+<a href="#removed-prometheus-metrics">Telemetry</a> maps the old queries
+to the new names.</p>
 <h2 id="health-checks"><a class="header" href="#health-checks">Health Checks</a></h2>
 <p>The <code>/healthz</code> endpoint returns <code>ok</code> with a 200 status code when the server is running. Use this for Docker health checks:</p>
 <pre><code class="language-dockerfile">HEALTHCHECK --interval=30s --timeout=3s \
@@ -5350,7 +5395,9 @@ pin the API server with its endpoint IPs and ports (6443 on kubeadm and k3s,
 <h3 id="opentelemetry"><a class="header" href="#opentelemetry">OpenTelemetry</a></h3>
 <p>OTLP export of traces, the <code>mcp.server.operation.duration</code> metric and logs
 (see <a href="#telemetry-1">Telemetry</a>). Nothing is exported while <code>otel.endpoint</code>
-is empty.</p>
+is empty. The chart has no Prometheus scrape configuration: the server has no
+<code>/metrics</code> endpoint since v0.8.0. To send the metric straight to Prometheus,
+see <a href="#getting-the-histogram-into-prometheus">Getting the histogram into Prometheus</a>.</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -6763,7 +6810,7 @@ mcp-k8s --disable pod-delete,service-delete  # Only block pod and service delete
 </code></pre>
 <h2 id="401-unauthorized"><a class="header" href="#401-unauthorized">401 Unauthorized</a></h2>
 <p><strong>Symptom</strong>: HTTP requests to <code>/mcp</code> or <code>/mcp/sse</code> return <code>401 Unauthorized</code>.</p>
-<p><strong>Cause</strong>: The server was started with <code>--auth-token</code> (or <code>AUTH_TOKEN</code> env var), which requires all requests (except <code>/healthz</code>, <code>/metrics</code>, <code>/swagger-ui</code>, and <code>/openapi.json</code>) to include a valid <code>Authorization: Bearer &lt;token&gt;</code> header.</p>
+<p><strong>Cause</strong>: The server was started with <code>--auth-token</code> (or <code>AUTH_TOKEN</code> env var), which requires all requests (except <code>/healthz</code>, <code>/swagger-ui</code>, and <code>/openapi.json</code>) to include a valid <code>Authorization: Bearer &lt;token&gt;</code> header.</p>
 <p><strong>Fix</strong>:</p>
 <ul>
 <li>Include the token in your requests:
@@ -6826,7 +6873,11 @@ kubectl get events --field-selector involvedObject.name=&lt;pod-name&gt;
 </code></pre>
 </li>
 </ol>
-<p>Note: This only affects the <code>get_metrics</code> tool. The mcp-k8s server’s own <code>/metrics</code> Prometheus endpoint works independently and does not require metrics-server.</p>
+<p>Note: This only affects the <code>get_metrics</code> tool. The server’s own telemetry (<a href="#telemetry-1">Telemetry</a>) doesn’t need metrics-server.</p>
+<h2 id="metrics-returns-404"><a class="header" href="#metrics-returns-404"><code>/metrics</code> returns 404</a></h2>
+<p><strong>Symptom</strong>: A Prometheus scrape of <code>/metrics</code> fails with <code>404 Not Found</code> (or <code>401 Unauthorized</code> when <code>--auth-token</code> is set).</p>
+<p><strong>Cause</strong>: v0.8.0 removed the endpoint along with the Prometheus metrics it served (<code>mcp_k8s_tool_calls_total</code>, <code>mcp_k8s_tool_call_duration_seconds</code>, <code>mcp_requests_total</code>), deprecated since v0.7.0.</p>
+<p><strong>Fix</strong>: Remove the scrape job and export the <code>mcp.server.operation.duration</code> histogram over OTLP instead. <a href="#removed-prometheus-metrics">Removed Prometheus metrics</a> shows how to send it to Prometheus and maps the old queries.</p>
 <h2 id="secret-values-not-showing"><a class="header" href="#secret-values-not-showing">Secret values not showing</a></h2>
 <p><strong>Symptom</strong>: <code>get_secret</code> returns the secret but data values are redacted or missing, even when <code>decode: true</code> is passed.</p>
 <p><strong>Causes</strong>:</p>

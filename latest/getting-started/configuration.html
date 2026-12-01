@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-e5003110.js";
+            window.path_to_searchindex_js = "../searchindex-4d28a36f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-99a3ff84.js"></script>
@@ -205,7 +205,6 @@
 <tr><td><code>/mcp</code></td><td>POST</td><td>MCP JSON-RPC 2.0 endpoint</td></tr>
 <tr><td><code>/mcp/sse</code></td><td>POST</td><td>MCP JSON-RPC 2.0 via Server-Sent Events (SSE) transport</td></tr>
 <tr><td><code>/healthz</code></td><td>GET</td><td>Health check (returns <code>ok</code>)</td></tr>
-<tr><td><code>/metrics</code></td><td>GET</td><td>Prometheus metrics (request counts, tool call durations)</td></tr>
 <tr><td><code>/swagger-ui</code></td><td>GET</td><td>OpenAPI / Swagger UI</td></tr>
 <tr><td><code>/openapi.json</code></td><td>GET</td><td>OpenAPI JSON spec</td></tr>
 </tbody>
@@ -358,7 +357,7 @@ mcp-k8s --http \
 <tr><th>Flag</th><th>Env Var</th><th>Default</th><th>Description</th></tr>
 </thead>
 <tbody>
-<tr><td><code>--auth-token</code></td><td><code>AUTH_TOKEN</code></td><td><em>(none)</em></td><td>When set, all HTTP requests (except <code>/healthz</code>, <code>/metrics</code>, <code>/swagger-ui</code>, and <code>/openapi.json</code>) must include an <code>Authorization: Bearer &lt;token&gt;</code> header. Unauthorized requests receive a 401 response. Prefer <code>AUTH_TOKEN</code> or <code>--auth-token-file</code>: command-line arguments are visible through <code>ps</code>.</td></tr>
+<tr><td><code>--auth-token</code></td><td><code>AUTH_TOKEN</code></td><td><em>(none)</em></td><td>When set, all HTTP requests (except <code>/healthz</code>, <code>/swagger-ui</code>, and <code>/openapi.json</code>) must include an <code>Authorization: Bearer &lt;token&gt;</code> header. Unauthorized requests receive a 401 response. Prefer <code>AUTH_TOKEN</code> or <code>--auth-token-file</code>: command-line arguments are visible through <code>ps</code>.</td></tr>
 <tr><td><code>--auth-token-file</code></td><td><code>AUTH_TOKEN_FILE</code></td><td><em>(none)</em></td><td>Read the token from a file (trailing newline stripped), e.g. a mounted Kubernetes Secret. An empty file is a startup error.</td></tr>
 </tbody>
 </table>

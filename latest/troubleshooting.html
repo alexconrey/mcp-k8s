@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-e5003110.js";
+            window.path_to_searchindex_js = "searchindex-4d28a36f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-99a3ff84.js"></script>
@@ -234,7 +234,7 @@ mcp-k8s --disable pod-delete,service-delete  # Only block pod and service delete
 </code></pre>
 <h2 id="401-unauthorized"><a class="header" href="#401-unauthorized">401 Unauthorized</a></h2>
 <p><strong>Symptom</strong>: HTTP requests to <code>/mcp</code> or <code>/mcp/sse</code> return <code>401 Unauthorized</code>.</p>
-<p><strong>Cause</strong>: The server was started with <code>--auth-token</code> (or <code>AUTH_TOKEN</code> env var), which requires all requests (except <code>/healthz</code>, <code>/metrics</code>, <code>/swagger-ui</code>, and <code>/openapi.json</code>) to include a valid <code>Authorization: Bearer &lt;token&gt;</code> header.</p>
+<p><strong>Cause</strong>: The server was started with <code>--auth-token</code> (or <code>AUTH_TOKEN</code> env var), which requires all requests (except <code>/healthz</code>, <code>/swagger-ui</code>, and <code>/openapi.json</code>) to include a valid <code>Authorization: Bearer &lt;token&gt;</code> header.</p>
 <p><strong>Fix</strong>:</p>
 <ul>
 <li>Include the token in your requests:
@@ -297,7 +297,11 @@ kubectl get events --field-selector involvedObject.name=&lt;pod-name&gt;
 </code></pre>
 </li>
 </ol>
-<p>Note: This only affects the <code>get_metrics</code> tool. The mcp-k8s server’s own <code>/metrics</code> Prometheus endpoint works independently and does not require metrics-server.</p>
+<p>Note: This only affects the <code>get_metrics</code> tool. The server’s own telemetry (<a href="./telemetry.html">Telemetry</a>) doesn’t need metrics-server.</p>
+<h2 id="metrics-returns-404"><a class="header" href="#metrics-returns-404"><code>/metrics</code> returns 404</a></h2>
+<p><strong>Symptom</strong>: A Prometheus scrape of <code>/metrics</code> fails with <code>404 Not Found</code> (or <code>401 Unauthorized</code> when <code>--auth-token</code> is set).</p>
+<p><strong>Cause</strong>: v0.8.0 removed the endpoint along with the Prometheus metrics it served (<code>mcp_k8s_tool_calls_total</code>, <code>mcp_k8s_tool_call_duration_seconds</code>, <code>mcp_requests_total</code>), deprecated since v0.7.0.</p>
+<p><strong>Fix</strong>: Remove the scrape job and export the <code>mcp.server.operation.duration</code> histogram over OTLP instead. <a href="./telemetry.html#removed-prometheus-metrics">Removed Prometheus metrics</a> shows how to send it to Prometheus and maps the old queries.</p>
 <h2 id="secret-values-not-showing"><a class="header" href="#secret-values-not-showing">Secret values not showing</a></h2>
 <p><strong>Symptom</strong>: <code>get_secret</code> returns the secret but data values are redacted or missing, even when <code>decode: true</code> is passed.</p>
 <p><strong>Causes</strong>:</p>

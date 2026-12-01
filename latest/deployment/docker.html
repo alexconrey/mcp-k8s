@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-e5003110.js";
+            window.path_to_searchindex_js = "../searchindex-4d28a36f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-99a3ff84.js"></script>
@@ -253,7 +253,7 @@ docker build -t mcp-k8s .
   -e AUTH_TOKEN=my-secret-token \
   ghcr.io/alexconrey/mcp-k8s:latest
 </code></pre>
-<p>When <code>AUTH_TOKEN</code> is set, all requests to <code>/mcp</code> and <code>/mcp/sse</code> must include an <code>Authorization: Bearer my-secret-token</code> header. The <code>/healthz</code>, <code>/metrics</code>, <code>/swagger-ui</code>, and <code>/openapi.json</code> endpoints remain unauthenticated. To keep the token out of the container’s environment, mount it as a file and pass <code>AUTH_TOKEN_FILE=/path/to/token</code>. Set <code>MCP_K8S_ALLOWED_HOSTS</code> to the host names clients use (see <a href="../getting-started/configuration.html#browser-and-dns-rebinding-protection">Configuration</a>).</p>
+<p>When <code>AUTH_TOKEN</code> is set, all requests to <code>/mcp</code> and <code>/mcp/sse</code> must include an <code>Authorization: Bearer my-secret-token</code> header. The <code>/healthz</code>, <code>/swagger-ui</code>, and <code>/openapi.json</code> endpoints remain unauthenticated. To keep the token out of the container’s environment, mount it as a file and pass <code>AUTH_TOKEN_FILE=/path/to/token</code>. Set <code>MCP_K8S_ALLOWED_HOSTS</code> to the host names clients use (see <a href="../getting-started/configuration.html#browser-and-dns-rebinding-protection">Configuration</a>).</p>
 <h3 id="tls--https"><a class="header" href="#tls--https">TLS / HTTPS</a></h3>
 <pre><code class="language-bash">docker run --rm \
   -v ~/.kube/config:/home/nonroot/.kube/config:ro \
@@ -334,36 +334,19 @@ http/protobuf. See <a href="../telemetry.html">Telemetry</a>.</p>
 <tr><td><code>/mcp</code></td><td>POST</td><td>MCP JSON-RPC 2.0 endpoint</td></tr>
 <tr><td><code>/mcp/sse</code></td><td>POST</td><td>MCP JSON-RPC 2.0 via Server-Sent Events transport</td></tr>
 <tr><td><code>/healthz</code></td><td>GET</td><td>Health check (returns <code>ok</code>)</td></tr>
-<tr><td><code>/metrics</code></td><td>GET</td><td>Prometheus metrics (<code>mcp_requests_total</code>, <code>mcp_k8s_tool_calls_total</code>, <code>mcp_k8s_tool_call_duration_seconds</code>)</td></tr>
 <tr><td><code>/swagger-ui</code></td><td>GET</td><td>OpenAPI / Swagger UI</td></tr>
 <tr><td><code>/openapi.json</code></td><td>GET</td><td>OpenAPI JSON spec</td></tr>
 </tbody>
 </table>
 </div>
-<h3 id="prometheus-metrics"><a class="header" href="#prometheus-metrics">Prometheus Metrics</a></h3>
-<p>The <code>/metrics</code> endpoint serves Prometheus-format metrics. Scrape it with your Prometheus instance to monitor request volume and tool call latency:</p>
-<pre><code class="language-yaml"># prometheus.yml scrape config
-scrape_configs:
-  - job_name: mcp-k8s
-    static_configs:
-      - targets: ['mcp-k8s:8080']
-</code></pre>
-<p>Exposed metrics:</p>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Metric</th><th>Type</th><th>Labels</th><th>Description</th></tr>
-</thead>
-<tbody>
-<tr><td><code>mcp_requests_total</code></td><td>Counter</td><td><code>method</code></td><td>Deprecated (removed in v0.8.0). Total MCP JSON-RPC requests by method</td></tr>
-<tr><td><code>mcp_k8s_tool_calls_total</code></td><td>Counter</td><td><code>tool</code>, <code>status</code></td><td>Deprecated (removed in v0.8.0). Total tool calls by tool name. <code>status</code> is <code>ok</code>, <code>error</code> or <code>denied</code> (blocked by permissions)</td></tr>
-<tr><td><code>mcp_k8s_tool_call_duration_seconds</code></td><td>Histogram</td><td><code>tool</code></td><td>Deprecated (removed in v0.8.0). Tool call duration in seconds</td></tr>
-</tbody>
-</table>
-</div>
-<p>These names are deprecated since v0.7.0 and will be removed in v0.8.0, in
-favour of the OpenTelemetry metric <code>mcp.server.operation.duration</code>, exported
-over OTLP (see <a href="../telemetry.html#old-metric-names">Telemetry</a>).</p>
+<h3 id="metrics"><a class="header" href="#metrics">Metrics</a></h3>
+<p>There is no <code>/metrics</code> endpoint to scrape: v0.8.0 removed it along with the
+Prometheus metrics it served. The server’s metric is the OpenTelemetry
+histogram <code>mcp.server.operation.duration</code>, exported over OTLP (see
+<a href="#opentelemetry-export">OpenTelemetry export</a>). To chart it in Prometheus,
+send it to Prometheus’s OTLP receiver or through a Collector;
+<a href="../telemetry.html#removed-prometheus-metrics">Telemetry</a> maps the old queries
+to the new names.</p>
 <h2 id="health-checks"><a class="header" href="#health-checks">Health Checks</a></h2>
 <p>The <code>/healthz</code> endpoint returns <code>ok</code> with a 200 status code when the server is running. Use this for Docker health checks:</p>
 <pre><code class="language-dockerfile">HEALTHCHECK --interval=30s --timeout=3s \

@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-e5003110.js";
+            window.path_to_searchindex_js = "searchindex-4d28a36f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-99a3ff84.js"></script>
@@ -194,8 +194,9 @@ whatever OpenTelemetry version the application uses (see
 <li>The <strong><code>mcp-k8s</code> binary</strong> exports them over OTLP when you point it at a
 collector. Without an endpoint nothing is exported, and nothing changes
 apart from the extra log lines described below.</li>
-<li>The Prometheus <code>/metrics</code> endpoint keeps working as before (see
-<a href="#old-metric-names">Old metric names</a>).</li>
+<li>There is no Prometheus endpoint: v0.8.0 removed <code>/metrics</code> and the
+Prometheus metrics deprecated in v0.7.0 (see
+<a href="#removed-prometheus-metrics">Removed Prometheus metrics</a> to migrate).</li>
 </ul>
 <h2 id="turning-on-otlp-export"><a class="header" href="#turning-on-otlp-export">Turning on OTLP export</a></h2>
 <p>Set the standard OpenTelemetry environment variables:</p>
@@ -425,15 +426,79 @@ permission classification (<code>ActionPermissions::action_for_tool</code>): <co
 tools are labelled <code>exec</code>, the permission action that gates them is
 <code>update</code>. The rustdoc of
 <code>mcp_k8s::telemetry</code> has the details.</p>
-<h2 id="old-metric-names"><a class="header" href="#old-metric-names">Old metric names</a></h2>
-<p><strong>Deprecated in v0.7.0, removed in v0.8.0.</strong> The Prometheus metrics at
-<code>/metrics</code>, <code>mcp_k8s_tool_calls_total{tool,status}</code>,
-<code>mcp_k8s_tool_call_duration_seconds{tool}</code> (both from the library, also inside
-embedders) and <code>mcp_requests_total{method}</code> (binary), overlap with
-<code>mcp.server.operation.duration</code>, which carries the same information with
-semantic-convention names. They’re still emitted in 0.7.x, and their <code># HELP</code>
-text says they’re deprecated. Move dashboards and alerts to the OTel metric
-(export with <code>OTEL_EXPORTER_OTLP_ENDPOINT</code>).</p>
+<h2 id="removed-prometheus-metrics"><a class="header" href="#removed-prometheus-metrics">Removed Prometheus metrics</a></h2>
+<p>v0.8.0 removed the Prometheus metrics deprecated in v0.7.0:</p>
+<ul>
+<li><code>mcp_k8s_tool_calls_total{tool,status}</code> and
+<code>mcp_k8s_tool_call_duration_seconds{tool}</code>, which the library recorded
+through the <code>metrics</code> crate (so embedders got them too);</li>
+<li><code>mcp_requests_total{method}</code>, from the binary.</li>
+</ul>
+<p>They were all that <code>GET /metrics</code> served, so the endpoint is gone too: it
+answers 404, or 401 when <code>--auth-token</code> is set. Remove scrape jobs for it.
+<code>mcp.server.operation.duration</code> carries the same information.</p>
+<h3 id="getting-the-histogram-into-prometheus"><a class="header" href="#getting-the-histogram-into-prometheus">Getting the histogram into Prometheus</a></h3>
+<p>Export it over OTLP, through an OpenTelemetry Collector or straight to
+Prometheus’s OTLP receiver (Prometheus 3, started with
+<code>--web.enable-otlp-receiver</code>):</p>
+<pre><code class="language-bash"># Metrics only, straight to Prometheus
+OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=http://prometheus.monitoring:9090/api/v1/otlp/v1/metrics \
+mcp-k8s --http
+</code></pre>
+<p>Prometheus names the histogram <code>mcp_server_operation_duration_seconds</code>
+(<code>_bucket</code>, <code>_sum</code> and <code>_count</code>) and replaces the dots in attribute names with
+underscores: <code>mcp_method_name</code>, <code>gen_ai_tool_name</code>, <code>error_type</code>,
+<code>mcp_k8s_action</code> and <code>mcp_k8s_decision</code>. A Collector’s Prometheus exporters
+use the same names.</p>
+<p>Prometheus takes the <code>job</code> label from <code>service.name</code> (<code>mcp-k8s</code>) and
+<code>instance</code> from <code>service.instance.id</code>, which mcp-k8s doesn’t set. A scrape
+used to label each pod; with more than one replica, give each pod its own
+<code>service.instance.id</code>, or their series collide. With the Helm chart, leave
+<code>otel.endpoint</code> empty and set:</p>
+<pre><code class="language-yaml">otel:
+  extraEnv:
+    - name: OTEL_EXPORTER_OTLP_METRICS_ENDPOINT
+      value: http://prometheus.monitoring:9090/api/v1/otlp/v1/metrics
+    - name: POD_NAME
+      valueFrom:
+        fieldRef:
+          fieldPath: metadata.name
+    - name: OTEL_RESOURCE_ATTRIBUTES
+      value: service.instance.id=$(POD_NAME)
+</code></pre>
+<h3 id="query-migration"><a class="header" href="#query-migration">Query migration</a></h3>
+<p><code>tool</code> is now <code>gen_ai_tool_name</code>, and <code>method</code> is <code>mcp_method_name</code>.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Before (v0.7)</th><th>After</th></tr>
+</thead>
+<tbody>
+<tr><td><code>sum by (tool)(rate(mcp_k8s_tool_calls_total[5m]))</code></td><td><code>sum by (gen_ai_tool_name)(rate(mcp_server_operation_duration_seconds_count{mcp_method_name="tools/call"}[5m]))</code></td></tr>
+<tr><td><code>…{status="ok"}</code></td><td><code>…{mcp_method_name="tools/call", error_type=""}</code></td></tr>
+<tr><td><code>…{status="error"}</code></td><td><code>…{mcp_method_name="tools/call", error_type!=""}</code></td></tr>
+<tr><td><code>…{status="denied"}</code></td><td><code>…{mcp_method_name="tools/call", mcp_k8s_decision="denied"}</code></td></tr>
+<tr><td><code>mcp_k8s_tool_call_duration_seconds{quantile="0.95"}</code></td><td><code>histogram_quantile(0.95, sum by (le, gen_ai_tool_name)(rate(mcp_server_operation_duration_seconds_bucket{mcp_method_name="tools/call"}[5m])))</code></td></tr>
+<tr><td><code>sum by (method)(rate(mcp_requests_total[5m]))</code></td><td><code>sum by (mcp_method_name)(rate(mcp_server_operation_duration_seconds_count[5m]))</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>What counts differently:</p>
+<ul>
+<li>The histogram counts requests, so tool calls are the series with
+<code>mcp_method_name="tools/call"</code>. Methods outside the conventions’ list are
+<code>_OTHER</code>, not the raw method name.</li>
+<li><code>error_type!=""</code> includes refusals (<code>permission_denied</code>), unknown tools
+(<code>unknown_tool</code>, without <code>gen_ai_tool_name</code>) and cancelled calls
+(<code>cancelled</code>); the old counter didn’t count the last two at all. Use
+<code>error_type="tool_error"</code> for tools that ran and failed.</li>
+<li><code>mcp_k8s_decision="denied"</code> also covers workload guardrail and namespace
+allowlist refusals, which the old counter recorded as <code>error</code>.</li>
+<li>The old duration was a summary, quantiles per process that can’t be
+aggregated across replicas, and it timed only the tool. The histogram
+times the whole request, and <code>histogram_quantile</code> aggregates it (buckets
+from 10 ms to 300 s).</li>
+</ul>
 <h2 id="audit-events"><a class="header" href="#audit-events">Audit events</a></h2>
 <p>Every tool call that writes, deletes or execs, and every denied call, also
 produces an <code>audit</code> event on the <code>tracing</code> target <code>mcp_k8s::audit</code>: the tool,
