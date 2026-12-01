@@ -49,6 +49,20 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/*
+"true" unless extraEnv or otel.extraEnv set POD_NAME themselves: the chart
+sets it otherwise, and a duplicate env name fails server-side apply.
+*/}}
+{{- define "mcp-k8s.setPodName" -}}
+{{- $set := true }}
+{{- range concat (.Values.extraEnv | default list) ((.Values.otel | default dict).extraEnv | default list) }}
+{{- if eq (toString .name) "POD_NAME" }}
+{{- $set = false }}
+{{- end }}
+{{- end }}
+{{- if $set }}true{{ end }}
+{{- end }}
+
+{{/*
 Create the name of the service account to use.
 */}}
 {{- define "mcp-k8s.serviceAccountName" -}}
