@@ -8,6 +8,6 @@
 # This is the toolchain we build with, not the minimum: Cargo.toml's
 # `rust-version` is the MSRV library consumers may use, and CI checks it too.
 [toolchain]
-channel = "1.99"
+channel = "1.100"
 components = ["clippy", "rustfmt"]
 profile = "minimal"

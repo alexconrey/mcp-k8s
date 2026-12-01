@@ -12,6 +12,12 @@ release workflow refuses a tag that doesn't match `Cargo.toml`,
 
 ## [Unreleased]
 
+### Changed
+
+- The container image and the pinned toolchain (`rust-toolchain.toml`) build
+  with Rust 1.100 (was 1.99). The MSRV (`rust-version = "1.95"`) is unchanged.
+  (#46)
+
 ## [0.7.0] - 2026-11-25
 
 Security hardening: secret values opt-in and redacted everywhere, the

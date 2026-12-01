@@ -556,7 +556,7 @@ current.
 
 **Toolchain:**
 - `rust-toolchain.toml` pins the toolchain CI and local builds use (currently
-  1.99), and CI installs exactly that.
+  1.100), and CI installs exactly that.
 - The Dockerfile's `rust:` tag must have the same minor version, and the
   `check` job fails if they differ. Dependabot's docker PRs bump only the
   Dockerfile, so push a `rust-toolchain.toml` bump to the same PR before
