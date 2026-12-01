@@ -36,10 +36,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-97e332c2.js";
+            window.path_to_searchindex_js = "../searchindex-e5003110.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-e31c14e3.js"></script>
+        <script src="../toc-99a3ff84.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -372,7 +372,7 @@
 </table>
 </div>
 <h3 id="get_pod_logs"><a class="header" href="#get_pod_logs">get_pod_logs</a></h3>
-<p>Fetch logs from a pod. Optionally scope to a container and limit line count.</p>
+<p>Fetch logs from a pod. Optionally scope to a container and limit line count. Set <code>previous</code> to read the last terminated instance of a container that restarted, such as one in <code>CrashLoopBackOff</code>.</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -383,6 +383,7 @@
 <tr><td><code>pod_name</code></td><td>string</td><td>Yes</td><td>Pod name</td></tr>
 <tr><td><code>tail_lines</code></td><td>integer</td><td>No</td><td>Number of recent lines to return</td></tr>
 <tr><td><code>container</code></td><td>string</td><td>No</td><td>Container name (defaults to first)</td></tr>
+<tr><td><code>previous</code></td><td>boolean</td><td>No</td><td>Logs of the previous, terminated instance of the container (default: false)</td></tr>
 </tbody>
 </table>
 </div>

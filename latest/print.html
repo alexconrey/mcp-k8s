@@ -37,10 +37,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-97e332c2.js";
+            window.path_to_searchindex_js = "searchindex-e5003110.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-e31c14e3.js"></script>
+        <script src="toc-99a3ff84.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -190,6 +190,7 @@
 <li><strong>SSE transport</strong> – <code>POST /mcp/sse</code> endpoint for Server-Sent Events streaming alongside the standard <code>POST /mcp</code> JSON-RPC endpoint.</li>
 <li><strong>MCP resources</strong> – <code>resources/list</code> and <code>resources/read</code> support for direct resource access via <code>k8s://</code> URIs (pods, deployments, services, configmaps, secrets, statefulsets, daemonsets, jobs, cronjobs, ingresses, nodes, namespaces).</li>
 <li><strong>MCP prompts</strong> – Built-in diagnostic prompts (<code>diagnose-pod</code>, <code>review-namespace-rbac</code>, <code>cluster-health-check</code>, <code>resource-usage-report</code>) that guide the AI through multi-step investigation workflows.</li>
+<li><strong>Agent Skills</strong> – Two bundled playbooks, <code>troubleshoot-workload</code> and <code>safe-rollout</code>, and a skills engine in the library for the MCP Skills extension, so applications that embed mcp-k8s can serve them and their own. See <a href="#skills">Skills</a>.</li>
 <li><strong>Prometheus metrics</strong> – <code>GET /metrics</code> endpoint exposing <code>mcp_requests_total</code>, <code>mcp_k8s_tool_calls_total</code>, and <code>mcp_k8s_tool_call_duration_seconds</code> with per-tool labels.</li>
 <li><strong>Fine-grained permission controls</strong> – Global and per-resource flags to disable create, update, or delete operations. Read operations are always allowed. Disabled tools are filtered from <code>tools/list</code> responses and rejected in <code>tools/call</code>.</li>
 <li><strong>Namespace allowlisting</strong> – Restrict tool operations to a set of allowed namespaces.</li>
@@ -242,6 +243,7 @@
 │   ├── definitions.rs  # MCP tool inputSchema definitions (filtered by permissions)
 │   ├── handlers.rs     # Tool dispatch (with permission checks)
 │   └── tests.rs        # MCP dispatch and permission filtering tests
+├── skills/             # Agent Skills over the MCP Skills extension (registry, manifests, handlers, lint)
 └── resources/
     ├── mod.rs           # Aggregates all resource modules (tool_definitions + handle_tool)
     ├── deployment.rs    # Deployment tools (CRUD, scale, restart, rollback)
@@ -1625,7 +1627,7 @@ CACHE_TTL=60 mcp-k8s
 </table>
 </div>
 <h3 id="get_pod_logs"><a class="header" href="#get_pod_logs">get_pod_logs</a></h3>
-<p>Fetch logs from a pod. Optionally scope to a container and limit line count.</p>
+<p>Fetch logs from a pod. Optionally scope to a container and limit line count. Set <code>previous</code> to read the last terminated instance of a container that restarted, such as one in <code>CrashLoopBackOff</code>.</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -1636,6 +1638,7 @@ CACHE_TTL=60 mcp-k8s
 <tr><td><code>pod_name</code></td><td>string</td><td>Yes</td><td>Pod name</td></tr>
 <tr><td><code>tail_lines</code></td><td>integer</td><td>No</td><td>Number of recent lines to return</td></tr>
 <tr><td><code>container</code></td><td>string</td><td>No</td><td>Container name (defaults to first)</td></tr>
+<tr><td><code>previous</code></td><td>boolean</td><td>No</td><td>Logs of the previous, terminated instance of the container (default: false)</td></tr>
 </tbody>
 </table>
 </div>
@@ -4120,6 +4123,172 @@ CACHE_TTL=60 mcp-k8s
 <li><code>get_resource_json</code> is classified as a <strong>read</strong> action and is always available regardless of permission configuration.</li>
 <li>This tool returns the full Kubernetes object, unlike the typed tools which return focused summaries. Use it when you need complete object details or when working with resource types that do not have dedicated tools.</li>
 </ul>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="skills"><a class="header" href="#skills">Skills</a></h1>
+<p>mcp-k8s ships <a href="https://agentskills.io/specification">Agent Skills</a>:
+step-by-step Kubernetes playbooks that an agent loads only when a task calls
+for them. They’re served over MCP with the
+<a href="https://modelcontextprotocol.io/extensions/skills/overview">Skills extension</a>
+(<code>io.modelcontextprotocol/skills</code>). The engine is part of the <code>mcp_k8s</code>
+library, so applications that embed it can serve the bundled skills and their
+own.</p>
+<h2 id="bundled-skills"><a class="header" href="#bundled-skills">Bundled skills</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Skill</th><th>Use it when</th></tr>
+</thead>
+<tbody>
+<tr><td><code>troubleshoot-workload</code></td><td>A Deployment, StatefulSet, DaemonSet, Job or Pod is failing: <code>CrashLoopBackOff</code>, <code>ImagePullBackOff</code>, <code>OOMKilled</code>, <code>Pending</code>, probe failures, a stuck rollout, a failing Job. A read-only triage that ends in a root cause, the evidence and a proposed fix.</td></tr>
+<tr><td><code>safe-rollout</code></td><td>Changing a running workload: a new image, environment variables, ConfigMap or Secret data, resources or probes. Pre-flight checks (history, disruption budgets, replicas, autoscaling, quota), the change, a watched rollout, verification, and a rollback with <code>rollback_deployment</code> on failure.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Both name only mcp-k8s tools, hold nothing specific to an environment, and
+tell the agent not to change anything without telling the user. A skill grants
+nothing: every write still goes through the server’s permissions, namespace
+allowlist and workload guardrails.</p>
+<p>The sources are in the repository’s top-level
+<a href="https://github.com/alexconrey/mcp-k8s/tree/main/skills"><code>skills/</code></a>
+directory, embedded into the library at build time. Each skill’s <code>SKILL.md</code> is
+served at <code>skill://&lt;name&gt;/SKILL.md</code>, and its other files next to it, for
+example <code>skill://troubleshoot-workload/references/crashes.md</code>.</p>
+<h2 id="how-clients-get-them"><a class="header" href="#how-clients-get-them">How clients get them</a></h2>
+<p>The extension is defined for MCP protocol revision 2026-07-28. A server that
+serves skills:</p>
+<ul>
+<li>declares the <code>resources</code> capability and
+<code>extensions["io.modelcontextprotocol/skills"] = {"directoryRead": true}</code> in
+<code>server/discover</code>;</li>
+<li>answers <code>skills/list</code> (each skill’s frontmatter and a manifest of its files
+with SHA-256 digests and sizes, paginated), <code>skills/get</code> (one skill by the
+URI of its <code>SKILL.md</code>), <code>resources/read</code> of <code>skill://</code> URIs, and
+<code>resources/directory/read</code> (the direct children of a directory);</li>
+<li>lists each skill’s <code>SKILL.md</code> in <code>resources/list</code>.</li>
+</ul>
+<p>Hosts verify every file they read against the manifest, and an approval of a
+skill is bound to its digests, so a changed skill asks for approval again.</p>
+<p>The <code>mcp-k8s</code> server doesn’t speak protocol 2026-07-28 yet (tracked in
+<a href="https://github.com/alexconrey/mcp-k8s/issues/47">#47</a>). Until it does, the
+skills are available to library embedders, and their sources can be read in
+the repository.</p>
+<h2 id="serving-skills-from-an-embedding-application"><a class="header" href="#serving-skills-from-an-embedding-application">Serving skills from an embedding application</a></h2>
+<p><code>mcp_k8s::skills::SkillRegistry</code> holds the skills and answers the extension’s
+requests with pure functions: no I/O and no global state.</p>
+<pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
+</span><span class="boring">fn main() {
+</span>use mcp_k8s::skills::{Skill, SkillRegistry};
+
+let mut registry = SkillRegistry::new();
+
+// A skill bundled with the library.
+registry.add_bundled("safe-rollout")?;
+
+// Your own skills, from files in memory (here embedded with include_str!).
+registry.add(Skill::from_files(
+    "deploy-app",
+    [
+        ("SKILL.md", include_str!("../skills/deploy-app/SKILL.md")),
+        ("references/checklist.md", include_str!("../skills/deploy-app/references/checklist.md")),
+    ],
+)?)?;
+<span class="boring">}</span></code></pre>
+<p><code>SkillRegistry::bundled()</code> serves every bundled skill, and
+<code>skills::bundled_names()</code> lists them.</p>
+<p><strong>Skills that come and go</strong>, such as a plugin’s skills while the plugin is
+enabled: add them when it’s enabled and remove them when it’s disabled. The
+registry is plain data (<code>Clone</code>, <code>Send</code>, <code>Sync</code>, contents shared), so keep it
+behind a lock or build a new one and swap it in.</p>
+<pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
+</span><span class="boring">fn main() {
+</span>registry.add(Skill::from_files("rds-provision", plugin_files)?)?;
+// ...
+registry.remove("rds-provision");
+<span class="boring">}</span></code></pre>
+<p>A skill path may have an organizational prefix: <code>Skill::from_files("plugins/rds/provision", files)</code>
+is the skill <code>provision</code> at <code>skill://plugins/rds/provision/SKILL.md</code>, and
+<code>skill://plugins</code> and <code>skill://plugins/rds</code> are directories. One skill’s
+directory can’t contain another registered skill.</p>
+<p><strong>Serving requests.</strong> Declare the capability in your <code>server/discover</code> result,
+route the extension’s methods to the registry, and add the skills to
+<code>resources/list</code>:</p>
+<pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
+</span><span class="boring">fn main() {
+</span>use mcp_k8s::skills::SkillRegistry;
+use serde_json::{Map, Value};
+
+fn declare(registry: &amp;SkillRegistry, capabilities: &amp;mut Map&lt;String, Value&gt;) {
+    // Adds "resources": {} if missing, and the extension's entry.
+    registry.declare_capability(capabilities);
+}
+
+fn route(registry: &amp;SkillRegistry, method: &amp;str, params: &amp;Value) -&gt; Option&lt;Result&lt;Value, (i32, String)&gt;&gt; {
+    // skills/list, skills/get, resources/directory/read, and resources/read
+    // of skill:// URIs. None: not the extension's, handle it yourself.
+    let outcome = registry.handle(method, params)?;
+    Some(outcome.map_err(|e| (e.code(), e.to_string())))
+}
+
+fn list_resources(registry: &amp;SkillRegistry, resources: &amp;mut Vec&lt;Value&gt;) {
+    resources.extend(registry.resources());
+}
+<span class="boring">}</span></code></pre>
+<p>Results carry <code>resultType: "complete"</code>, <code>ttlMs</code> (five minutes by default) and
+<code>cacheScope</code> (<code>public</code> by default); a failed request is a <code>RequestError</code>,
+always the JSON-RPC code <code>-32602</code>. If the skills you serve depend on the
+caller, set <code>with_cache_scope(CacheScope::Private)</code>. <code>with_ttl_ms</code> and
+<code>with_page_size</code> (100 by default) tune the rest.</p>
+<h2 id="writing-a-skill"><a class="header" href="#writing-a-skill">Writing a skill</a></h2>
+<p><code>Skill::from_files</code> refuses a skill that breaks these rules, which follow the
+Agent Skills format and the extension:</p>
+<ul>
+<li><code>SKILL.md</code> at the root, starting with YAML frontmatter that has <code>name</code> and
+<code>description</code>. The name uses lowercase letters, digits and single hyphens
+(at most 64 characters) and must equal the skill’s directory name. The
+description says what the skill does and when to use it (“Use when …”),
+in at most 1024 characters.</li>
+<li>Text files only: UTF-8 without control characters other than tab, line feed
+and carriage return.</li>
+<li>Relative file paths without <code>.</code> or <code>..</code> segments or hidden names, using
+ASCII letters, digits, <code>-</code>, <code>_</code>, <code>.</code> and <code>~</code>.</li>
+<li>At most 512 files and 16 MiB per skill.</li>
+</ul>
+<p>Hosts compare the frontmatter they parse from <code>SKILL.md</code> with the one in the
+manifest, field by field. The registry reads it as YAML 1.2 (booleans are only
+<code>true</code> and <code>false</code>; merge keys and custom tags are refused) and keeps every
+field. Keep the values to strings and maps of strings, and quote anything
+that looks like a number, a boolean or a date.</p>
+<p><code>mcp_k8s::skills::lint</code> has stricter checks for your tests, which CI runs on
+the bundled skills:</p>
+<ul>
+<li>common host limits: 100 KB per file and 400 KB per skill, and <code>SKILL.md</code>
+under 500 lines;</li>
+<li>only the frontmatter fields the Agent Skills spec defines;</li>
+<li>relative references (links, and <code>.md</code> paths in inline code) resolve inside
+the skill, against its root;</li>
+<li>every tool a skill names in inline code (a snake_case identifier such as
+<code>get_pod_logs</code>) is a tool or a tool argument.</li>
+</ul>
+<pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
+</span><span class="boring">fn main() {
+</span>use mcp_k8s::skills::lint;
+
+let tools = my_tool_definitions(); // as tools/list returns them, every tool
+for skill in registry.skills() {
+    let issues = lint::check(skill, &amp;tools);
+    assert!(issues.is_empty(), "{issues:?}");
+}
+<span class="boring">}</span></code></pre>
+<h2 id="adding-a-bundled-skill"><a class="header" href="#adding-a-bundled-skill">Adding a bundled skill</a></h2>
+<ol>
+<li>Add <code>skills/&lt;name&gt;/SKILL.md</code>, and any supporting files (for example
+<code>references/</code>), following the rules above. Keep it generic: no cluster,
+registry or company names.</li>
+<li>Run <code>cargo test --test skills</code>. It checks that every bundled skill is valid
+and lint-clean, that the embedded files match <code>skills/</code>, and that the
+manifests match the bytes served.</li>
+<li>List it on this page and in the README, and add a CHANGELOG entry.</li>
+</ol>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="security-1"><a class="header" href="#security-1">Security</a></h1>
 <p>mcp-k8s hands an AI agent broad powers over a Kubernetes cluster, so its defaults lean towards refusing. This page collects the protections and the settings that relax them. Everything here applies from <strong>v0.7.0</strong>.</p>
