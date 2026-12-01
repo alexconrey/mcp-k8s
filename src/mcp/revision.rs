@@ -13,8 +13,8 @@
 //!
 //! A server that speaks both decides per request with [`classify_request`]: a
 //! request whose `_meta` carries the protocol version key is served the
-//! 2026-07-28 way, everything else (including `initialize`) the 2025-11-25
-//! way.
+//! 2026-07-28 way, everything else the 2025-11-25 way, `initialize` included
+//! (unless it carries a valid 2026-07-28 `_meta`).
 //!
 //! # Serving both revisions (e.g. deckwatch)
 //!

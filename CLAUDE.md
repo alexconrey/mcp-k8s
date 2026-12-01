@@ -20,9 +20,10 @@ Rust project with a library crate (`mcp_k8s`) and a binary crate (`mcp-k8s`).
 ```
 src/
 ├── lib.rs              # Public API re-exports
-├── main.rs             # Binary: stdio/HTTP/HTTPS modes, auth middleware, metrics, request spans
+├── main.rs             # Binary: stdio/HTTP/HTTPS modes, auth middleware, metrics, request spans, dispatch for both protocol revisions
 ├── http_security.rs    # Binary: Host allowlist (DNS rebinding), cross-site blocking, optional CORS
 ├── otel.rs             # Binary only (`mod otel` in main.rs): OTLP pipeline, W3C trace context
+├── protocol_tests.rs   # Binary, test only: both protocol revisions through dispatch, the HTTP router and stdio
 ├── cache.rs            # Optional in-memory response cache with TTL
 ├── client.rs           # K8sClient — kube::Client wrapper with namespace allowlist + permissions
 ├── cluster.rs          # ClusterManager — multi-cluster support with named contexts
@@ -47,8 +48,12 @@ src/
 │   ├── call.rs         # ToolCall: span attributes, metric event, end-of-call log, nesting
 │   └── tests.rs        # Unit tests + the canary test over every tool schema
 ├── mcp/
-│   ├── mod.rs          # Module re-exports
-│   ├── protocol.rs     # JSON-RPC 2.0 types (with utoipa schemas)
+│   ├── mod.rs          # Module re-exports, SERVER_INSTRUCTIONS
+│   ├── protocol.rs     # JSON-RPC 2.0 types (with utoipa schemas), MCP error codes and constructors
+│   ├── revision.rs     # Protocol revisions: 2026-07-28 next to 2025-11-25 (classify_request, _meta keys, result envelope, caching hints, capabilities, DiscoverResult)
+│   ├── revision_tests.rs # Revision tests, built from the spec's example messages
+│   ├── streamable_http.rs # 2026-07-28 Streamable HTTP headers (Mcp-Method, Mcp-Name, Base64 values) and status codes
+│   ├── extension.rs    # MCP extensions: the Extension trait and Extensions (capabilities.extensions + routing)
 │   ├── definitions.rs  # Tool inputSchema definitions (filtered by permissions)
 │   ├── handlers.rs     # Tool dispatch with permission checks + metrics recording
 │   └── tests.rs        # MCP dispatch, permission filtering, tool count and steering tests
@@ -166,10 +171,20 @@ caches list operation responses to reduce K8s API load on large clusters.
 + `kube::discovery::pinned_kind` for runtime GVK resolution. Watch module
 uses `Api::watch()` with timeout for event streaming (30s hard cap).
 
-**MCP protocol** (`mcp/`): JSON-RPC 2.0 with utoipa schemas. Supports
-`tools/list`, `tools/call`, `resources/list`, `resources/read`,
-`prompts/list`, `prompts/get`, and `ping` keepalive. SSE transport at
-`/mcp/sse`.
+**MCP protocol** (`mcp/`, dispatch in `main.rs`): JSON-RPC 2.0 with utoipa
+schemas, protocol revisions **2026-07-28 and 2025-11-25 side by side** on
+stdio and HTTP (`docs/src/protocol.md`). `mcp::revision::classify_request`
+decides per request: `params._meta` with `io.modelcontextprotocol/protocolVersion`
+means 2026-07-28 (`serve_modern`: stateless, `server/discover`,
+`resources/templates/list`, `resultType` and `_meta.serverInfo` on every
+result, `ttlMs`/`cacheScope` on cacheable ones, header checks on HTTP);
+`initialize` and everything else is 2025-11-25 (`serve_legacy`: `initialize`,
+`ping`, the tools, resources and prompts, unchanged). Method handlers are
+shared and return `MethodResult` or a `Failure` that each revision reports
+its own way. MCP extensions (`mcp::Extension`, held in the binary's `Server`)
+are declared under `capabilities.extensions` and offered every request the
+core methods don't serve and every non-`k8s://` `resources/read`; none ships
+yet. SSE transport at `/mcp/sse` (same rules).
 
 **Observability**: Prometheus metrics at `/metrics`:
 `mcp_k8s_tool_calls_total{tool,status}` (`status` is `ok`, `error` or
@@ -182,7 +197,12 @@ the `mcp_k8s::audit` target (redacted, like the `tool call finished` event).
 
 **MCP errors:** a tool that ran and failed, or was refused, returns a result
 with `isError: true` (the model sees the message). An unknown tool or prompt
-is JSON-RPC `-32602`.
+is JSON-RPC `-32602`. On 2025-11-25, `resources/read` failures and "no active
+cluster" are `-32000` (unchanged). On 2026-07-28 no code from `-32000` to
+`-32019` is used: resource not found (or refused) is `-32602` with
+`data.uri`, other failures `-32603`, plus `-32020`/`-32022` (`400` on HTTP)
+from `classify_request` and `404` for `-32601`
+(`streamable_http::status_for_error`).
 
 **Telemetry** (`telemetry/`, `otel.rs`): one SERVER span per MCP request
 (`telemetry::server_span`, created by `dispatch` in `main.rs`), the
@@ -223,6 +243,11 @@ behind the default-on `server` feature, which the `mcp-k8s` binary requires.
   library also compiles with `v1_34`, not yet with `v1_35`+.
 - Don't add server-only dependencies to library code. Gate them with
   `#[cfg(feature = "server")]` or `#[cfg_attr(feature = "server", ...)]`.
+- **Protocol helpers are library API for deckwatch** (its own MCP server
+  serves both revisions with them): `mcp::revision`, `mcp::streamable_http`,
+  `mcp::extension` and the `JsonRpcError` constructors. They need no
+  `server`-only dependency (only `http`, `serde_json` and `base64`); keep it
+  that way, and keep them small.
 - Changes to the public library API, such as `K8sClient::new(client,
   allowed_namespaces, permissions)` and `mcp::handle_tool`, are **breaking for
   deckwatch**. Ship them in a release with a semver-appropriate version bump
@@ -269,7 +294,7 @@ mcp-k8s --http [--listen 0.0.0.0:8080] [--auth-token SECRET]
 ```
 
 Axum-based HTTP server with endpoints:
-- `POST /mcp` — MCP JSON-RPC endpoint
+- `POST /mcp` — MCP JSON-RPC endpoint (Streamable HTTP, 2026-07-28 and 2025-11-25; no `GET`/`DELETE`, no sessions)
 - `POST /mcp/sse` — SSE transport (Server-Sent Events)
 - `GET /healthz` — health check
 - `GET /metrics` — Prometheus metrics
@@ -409,6 +434,37 @@ Rules:
   in `CHANGELOG.md` and ship it in a minor release, coordinated with
   deckwatch.
 
+## Protocol revisions
+
+The binary serves MCP 2026-07-28 and 2025-11-25 at once (see Key Components,
+"MCP protocol"). Rules:
+
+- **The 2025-11-25 path stays as it is.** `initialize`'s result is pinned by
+  `protocol_tests::initialize_example_gets_the_same_result_as_before`; don't
+  add 2026-07-28 fields (`resultType`, caching hints, `_meta.serverInfo`) to
+  2025-11-25 results, and keep its error codes and HTTP 200.
+- **Every 2026-07-28 result goes through `MethodResult::into_complete`.** A
+  method in `revision::CACHEABLE_METHODS` gets caching hints
+  (`serve_modern` adds `CacheHint::default()` if a handler forgets). Pick
+  `public` only for results that are the same for every caller; anything
+  showing cluster objects is `LIVE_CACHE` (`ttlMs: 0`, `private`).
+- A core method that exists in both revisions goes in both `serve_legacy` and
+  `serve_modern`, through a shared handler. A method of only one revision
+  goes in that one; an unknown method is `-32601` (`404` on 2026-07-28).
+- **Don't advertise what isn't implemented.** No `listChanged` or
+  `subscribe` in the capabilities and no `subscriptions/listen` until the
+  server really sends change notifications. Extensions declare themselves
+  through `Extension::settings`, nowhere else.
+- `classify_request` follows the order of the reference SDKs and the MCP
+  conformance suite (`modelcontextprotocol/conformance`, scenarios
+  `server-stateless`, `http-standard-headers`, `caching`): malformed `_meta`
+  before header mismatches, a header/body version mismatch before
+  "unsupported version", missing headers after it. Keep the order when
+  changing it.
+- A 2026-07-28 method missing from the OTel conventions' list
+  (`semconv::KNOWN_METHODS`) goes in `semconv::METHODS_2026_07_28` (only
+  names the server serves or the spec defines), or its spans read `_OTHER`.
+
 ## Resource Module Pattern
 
 Each resource module in `src/resources/` follows this pattern:
@@ -447,7 +503,7 @@ All output uses `serde_json::to_string_pretty`.
 mcp-k8s/
 ├── src/                    # Rust source (lib + bin)
 ├── tests/
-│   ├── integration.rs      # Tower-test mock integration tests (8 tests)
+│   ├── integration.rs      # Tower-test mock integration tests (11 tests)
 │   ├── guardrails.rs       # Mock-API guardrail tests for the typed tools; apply_manifest off by default / raw when enabled; approve_csr identity check; exec_pod node-access check (36 tests)
 │   ├── namespace_allowlist.rs # Every namespaced tool refuses a namespace outside the allowlist offline; omitted-namespace, namespace-object and drain_node cases (15 tests)
 │   ├── typed_tools.rs      # Mock-API request-body tests for ConfigMap/Secret/PVC/PDB/SA/HPA/RBAC tools (9 tests)
@@ -455,7 +511,7 @@ mcp-k8s/
 │   └── k3s_workloads.rs    # k3s tests for the typed tools and guardrails (3 tests, #[ignore])
 ├── docs/                   # mdBook documentation (GitHub Pages)
 │   ├── book.toml
-│   ├── src/                # 23 documentation pages
+│   ├── src/                # 25 documentation pages (Protocol Support: protocol.md)
 │   └── theme/              # Version switcher (JS + CSS)
 ├── helm/
 │   ├── mcp-k8s/            # Helm chart (with PDB, HPA, NetworkPolicy, Ingress)
@@ -511,7 +567,7 @@ CI workflow (build, test, clippy, fmt) runs against them before merge.
 
 ```bash
 cargo build --release       # Build
-cargo test                  # 567 unit + 26 binary (router, telemetry, HTTP) + 11 integration + 36 guardrail + 15 namespace-allowlist + 9 typed-tool tests
+cargo test                  # 601 unit + 49 binary (router, telemetry, HTTP, protocol) + 11 integration + 36 guardrail + 15 namespace-allowlist + 9 typed-tool tests
 cargo test --no-default-features  # Same tests without `server` (what deckwatch compiles)
 cargo test --test k3s_integration -- --ignored --test-threads=2  # 13 k3s tests (needs Docker), as CI runs them
 cargo test --test k3s_workloads -- --ignored --test-threads=1  # k3s typed-tool and guardrail tests, as CI runs them

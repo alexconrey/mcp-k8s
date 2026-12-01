@@ -1216,7 +1216,13 @@ async fn serve_modern(
     let params = &request.params;
     let method = request.method.as_str();
     let (outcome, tool_call_reported) = match method {
-        "server/discover" => (Ok(MethodResult::new(discover_result(server))), false),
+        "server/discover" => (
+            Ok(MethodResult::cacheable(
+                discover_result(server),
+                STATIC_CACHE,
+            )),
+            false,
+        ),
         "tools/list" => (
             tools_list(&server.manager).await.map_err(Failure::modern),
             false,

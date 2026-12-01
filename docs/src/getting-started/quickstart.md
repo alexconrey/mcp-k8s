@@ -202,7 +202,7 @@ Beyond tools, mcp-k8s supports the MCP `resources` and `prompts` capabilities.
 
 ### Resources
 
-Use `resources/list` to discover available `k8s://` resource URIs, then `resources/read` to fetch a specific resource by URI:
+The `k8s://` URI patterns below are templates: 2026-07-28 clients get them from `resources/templates/list` (their `resources/list` is empty), 2025-11-25 clients from `resources/list`. Fill one in and fetch the object with `resources/read`:
 
 ```json
 {

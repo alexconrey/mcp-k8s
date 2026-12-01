@@ -11,7 +11,8 @@ mcp-k8s bridges the gap between AI assistants and Kubernetes clusters. It transl
 - **210 tools** across 50 resource modules covering every GA Kubernetes resource type -- Deployments, Pods, Services, Ingresses, ConfigMaps, Secrets, StatefulSets, DaemonSets, CronJobs, Jobs, RBAC resources, Nodes, PVs, PVCs, HPAs, PDBs, NetworkPolicies, admission controllers, CSI resources, and more.
 - **Two runtime modes** -- stdio for local use with Claude Code, and HTTP for in-cluster deployment as a Kubernetes pod.
 - **SSE transport** -- `POST /mcp/sse` endpoint for Server-Sent Events streaming alongside the standard `POST /mcp` JSON-RPC endpoint.
-- **MCP resources** -- `resources/list` and `resources/read` support for direct resource access via `k8s://` URIs (pods, deployments, services, configmaps, secrets, statefulsets, daemonsets, jobs, cronjobs, ingresses, nodes, namespaces).
+- **MCP protocol revisions 2026-07-28 and 2025-11-25** -- stateless per-request `_meta`, `server/discover` and caching hints for 2026-07-28 clients, the `initialize` handshake for 2025-11-25 clients ([Protocol Support](./protocol.md)).
+- **MCP resources** -- `resources/read` (and `resources/templates/list` on 2026-07-28) for direct resource access via `k8s://` URIs (pods, deployments, services, configmaps, secrets, statefulsets, daemonsets, jobs, cronjobs, ingresses, nodes, namespaces).
 - **MCP prompts** -- Built-in diagnostic prompts (`diagnose-pod`, `review-namespace-rbac`, `cluster-health-check`, `resource-usage-report`) that guide the AI through multi-step investigation workflows.
 - **Prometheus metrics** -- `GET /metrics` endpoint exposing `mcp_requests_total`, `mcp_k8s_tool_calls_total`, and `mcp_k8s_tool_call_duration_seconds` with per-tool labels.
 - **Fine-grained permission controls** -- Global and per-resource flags to disable create, update, or delete operations. Read operations are always allowed. Disabled tools are filtered from `tools/list` responses and rejected in `tools/call`.
@@ -84,18 +85,21 @@ Library consumers depend with `default-features = false` and choose the k8s-open
 
 ## MCP Protocol
 
-mcp-k8s implements [MCP specification version 2025-11-25](https://spec.modelcontextprotocol.io/) using JSON-RPC 2.0. It handles the following methods:
+mcp-k8s speaks MCP protocol revisions [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28) and [2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25) side by side, over JSON-RPC 2.0. A request that carries its protocol version in `params._meta` is served statelessly per 2026-07-28; `initialize` and everything else is served per 2025-11-25. See [Protocol Support](./protocol.md) for the details. It handles these methods:
 
-| Method | Description |
-|--------|-------------|
-| `initialize` | Returns server info and capabilities (tools, resources, prompts) |
-| `notifications/initialized` | Acknowledges client initialization |
-| `tools/list` | Returns all available tool definitions (filtered by permissions) |
-| `tools/call` | Dispatches a tool call and returns the result |
-| `resources/list` | Lists available `k8s://` resource URIs |
-| `resources/read` | Reads a specific Kubernetes resource by URI |
-| `prompts/list` | Lists available diagnostic prompts |
-| `prompts/get` | Returns prompt messages for a given prompt name |
+| Method | Revisions | Description |
+|--------|-----------|-------------|
+| `server/discover` | 2026-07-28 | Supported versions, capabilities, instructions and server info |
+| `initialize` | 2025-11-25 | Returns server info and capabilities (tools, resources, prompts) |
+| `notifications/initialized` | 2025-11-25 | Acknowledges client initialization |
+| `ping` | 2025-11-25 | Keepalive |
+| `tools/list` | both | Returns all available tool definitions (filtered by permissions) |
+| `tools/call` | both | Dispatches a tool call and returns the result |
+| `resources/list` | both | 2025-11-25: lists the `k8s://` URI templates; 2026-07-28: empty |
+| `resources/templates/list` | 2026-07-28 | Lists the `k8s://` URI templates |
+| `resources/read` | both | Reads a specific Kubernetes resource by URI |
+| `prompts/list` | both | Lists available diagnostic prompts |
+| `prompts/get` | both | Returns prompt messages for a given prompt name |
 
 ## Next Steps
 

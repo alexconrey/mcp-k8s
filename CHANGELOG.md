@@ -12,7 +12,70 @@ release workflow refuses a tag that doesn't match `Cargo.toml`,
 
 ## [Unreleased]
 
+### Added
+
+- **MCP protocol revision 2026-07-28, alongside 2025-11-25.** A request whose
+  `params._meta` carries `io.modelcontextprotocol/protocolVersion` is served
+  statelessly per 2026-07-28, on stdio and HTTP alike; `initialize` and every
+  other request are served exactly as before. For 2026-07-28 requests:
+  - `server/discover`: supported versions (`2026-07-28`, `2025-11-25`),
+    capabilities (with an `extensions` object), the server instructions and
+    `_meta.serverInfo`.
+  - Every result has `resultType: "complete"` and the server's name and
+    version under `_meta["io.modelcontextprotocol/serverInfo"]`.
+  - `server/discover`, `tools/list`, `prompts/list`, `resources/list` and
+    `resources/templates/list` carry `ttlMs: 300000` and `cacheScope:
+    "public"`; `resources/read` carries `ttlMs: 0` and `cacheScope:
+    "private"`.
+  - The `k8s://` URI templates are listed by `resources/templates/list`, and
+    `resources/list` is empty.
+  - Errors: resource not found is `-32602` with `data.uri`, other read
+    failures `-32603` (never `-32000`); `HeaderMismatch` (`-32020`) and
+    `UnsupportedProtocolVersion` (`-32022`, with `data.supported` and
+    `data.requested`); a missing or malformed `_meta` field is `-32602`.
+  - Streamable HTTP: the `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`
+    headers must match the body (`400` otherwise), an unknown method is `404`,
+    a notification is `202`, and no `Mcp-Session-Id` is issued or required.
+  - `ping`, `logging/setLevel`, `resources/subscribe`,
+    `resources/unsubscribe` and `initialize` are method not found.
+    `subscriptions/listen` isn't implemented: the server emits no change
+    notifications.
+  - On stdio, a `server/discover` probe gets a discovery result, or `-32022`
+    for a version the server doesn't speak.
+
+  See [Protocol Support](docs/src/protocol.md). (#47)
+- **Library helpers for embedders serving both revisions**, without the
+  `server` feature: `mcp::revision` (version constants, the `_meta` keys,
+  `classify_request`, `RequestMeta`, `complete_result`/`MethodResult`,
+  `CacheHint`/`CacheScope`, `ServerCapabilities`, `DiscoverResult`,
+  `Implementation`), `mcp::streamable_http` (the header names and checks,
+  Base64 header values, `status_for_error`), `mcp::extension` (the
+  `Extension` trait and `Extensions`, to declare MCP extensions and route
+  their requests), `JsonRpcError` codes and constructors
+  (`header_mismatch`, `missing_required_client_capability`,
+  `unsupported_protocol_version`, `resource_not_found`, ...),
+  `error_response_with`, `ClientInfo::from_meta` and
+  `resources::generic::get_object_json` with `GetObjectError` (whether a
+  lookup failed because the object doesn't exist). (#47)
+- The binary's dispatch takes MCP extensions: each is declared under
+  `capabilities.extensions` and offered every request the core methods don't
+  serve and every `resources/read` of a non-`k8s://` URI. None ships yet.
+  (#47)
+
 ### Changed
+
+- **Library:** `JsonRpcError` has a `data` field (skipped when `None`), so
+  code that builds it with a struct literal must set it; use
+  `JsonRpcError::new(code, message)`. (#47)
+- `notifications/cancelled` is accepted and ignored: no response on stdio
+  (it used to get a `-32601` error with a `null` id), `202 Accepted` over
+  HTTP. (#47)
+- With `--cors-allowed-origins`, browser preflights may also send the
+  `Mcp-Method` and `Mcp-Name` headers. (#47)
+- Telemetry names the 2026-07-28 methods `server/discover` and
+  `subscriptions/listen` in span names and on the metric instead of
+  `_OTHER`, and records `mcp.protocol.version` and the client name and
+  version from a 2026-07-28 request's `_meta`. (#47)
 
 - The container image and the pinned toolchain (`rust-toolchain.toml`) build
   with Rust 1.100 (was 1.99). The MSRV (`rust-version = "1.95"`) is unchanged.

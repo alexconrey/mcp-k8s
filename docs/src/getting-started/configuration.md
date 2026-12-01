@@ -14,7 +14,7 @@ mcp-k8s is configured through CLI arguments and environment variables. Every fla
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/mcp` | POST | MCP JSON-RPC 2.0 endpoint |
+| `/mcp` | POST | MCP JSON-RPC 2.0 endpoint (Streamable HTTP, protocol revisions 2026-07-28 and 2025-11-25; see [Protocol Support](../protocol.md)) |
 | `/mcp/sse` | POST | MCP JSON-RPC 2.0 via Server-Sent Events (SSE) transport |
 | `/healthz` | GET | Health check (returns `ok`) |
 | `/metrics` | GET | Prometheus metrics (request counts, tool call durations) |
