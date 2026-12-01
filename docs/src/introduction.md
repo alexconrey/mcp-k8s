@@ -14,7 +14,6 @@ mcp-k8s bridges the gap between AI assistants and Kubernetes clusters. It transl
 - **MCP resources** -- `resources/list` and `resources/read` support for direct resource access via `k8s://` URIs (pods, deployments, services, configmaps, secrets, statefulsets, daemonsets, jobs, cronjobs, ingresses, nodes, namespaces).
 - **MCP prompts** -- Built-in diagnostic prompts (`diagnose-pod`, `review-namespace-rbac`, `cluster-health-check`, `resource-usage-report`) that guide the AI through multi-step investigation workflows.
 - **Agent Skills** -- Two bundled playbooks, `troubleshoot-workload` and `safe-rollout`, and a skills engine in the library for the MCP Skills extension, so applications that embed mcp-k8s can serve them and their own. See [Skills](./skills.md).
-- **Prometheus metrics** -- `GET /metrics` endpoint exposing `mcp_requests_total`, `mcp_k8s_tool_calls_total`, and `mcp_k8s_tool_call_duration_seconds` with per-tool labels.
 - **Fine-grained permission controls** -- Global and per-resource flags to disable create, update, or delete operations. Read operations are always allowed. Disabled tools are filtered from `tools/list` responses and rejected in `tools/call`.
 - **Namespace allowlisting** -- Restrict tool operations to a set of allowed namespaces.
 - **Token-efficient responses** -- Focused summary and detail types strip irrelevant fields from Kubernetes API responses, reducing context window consumption.
@@ -43,14 +42,13 @@ mcp-k8s bridges the gap between AI assistants and Kubernetes clusters. It transl
 │                 │http │  ┌──────────┐    ┌───────────────────┐   │
 └─────────────────┘     │  │ Resource │    │   K8sClient       │   │
                         │  │ Modules  │───▶│   (kube-rs)       │──▶│ K8s API
-┌─────────────────┐     │  │ (49)     │    └───────────────────┘   │
-│  Prometheus     │────▶│  └──────────┘                            │
-│                 │/metrics                                        │
-└─────────────────┘     │  Endpoints:                              │
+                        │  │ (49)     │    └───────────────────┘   │
+                        │  └──────────┘                            │
+                        │                                          │
+                        │  Endpoints:                              │
                         │  POST /mcp      — JSON-RPC               │
                         │  POST /mcp/sse  — SSE transport          │
                         │  GET  /healthz  — health check           │
-                        │  GET  /metrics  — Prometheus             │
                         │  GET  /swagger-ui — API docs             │
                         └──────────────────────────────────────────┘
 ```

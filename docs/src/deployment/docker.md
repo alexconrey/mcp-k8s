@@ -94,7 +94,7 @@ docker run --rm \
   ghcr.io/alexconrey/mcp-k8s:latest
 ```
 
-When `AUTH_TOKEN` is set, all requests to `/mcp` and `/mcp/sse` must include an `Authorization: Bearer my-secret-token` header. The `/healthz`, `/metrics`, `/swagger-ui`, and `/openapi.json` endpoints remain unauthenticated. To keep the token out of the container's environment, mount it as a file and pass `AUTH_TOKEN_FILE=/path/to/token`. Set `MCP_K8S_ALLOWED_HOSTS` to the host names clients use (see [Configuration](../getting-started/configuration.md#browser-and-dns-rebinding-protection)).
+When `AUTH_TOKEN` is set, all requests to `/mcp` and `/mcp/sse` must include an `Authorization: Bearer my-secret-token` header. The `/healthz`, `/swagger-ui`, and `/openapi.json` endpoints remain unauthenticated. To keep the token out of the container's environment, mount it as a file and pass `AUTH_TOKEN_FILE=/path/to/token`. Set `MCP_K8S_ALLOWED_HOSTS` to the host names clients use (see [Configuration](../getting-started/configuration.md#browser-and-dns-rebinding-protection)).
 
 ### TLS / HTTPS
 
@@ -183,33 +183,18 @@ When running in HTTP mode, the following endpoints are available:
 | `/mcp` | POST | MCP JSON-RPC 2.0 endpoint |
 | `/mcp/sse` | POST | MCP JSON-RPC 2.0 via Server-Sent Events transport |
 | `/healthz` | GET | Health check (returns `ok`) |
-| `/metrics` | GET | Prometheus metrics (`mcp_requests_total`, `mcp_k8s_tool_calls_total`, `mcp_k8s_tool_call_duration_seconds`) |
 | `/swagger-ui` | GET | OpenAPI / Swagger UI |
 | `/openapi.json` | GET | OpenAPI JSON spec |
 
-### Prometheus Metrics
+### Metrics
 
-The `/metrics` endpoint serves Prometheus-format metrics. Scrape it with your Prometheus instance to monitor request volume and tool call latency:
-
-```yaml
-# prometheus.yml scrape config
-scrape_configs:
-  - job_name: mcp-k8s
-    static_configs:
-      - targets: ['mcp-k8s:8080']
-```
-
-Exposed metrics:
-
-| Metric | Type | Labels | Description |
-|--------|------|--------|-------------|
-| `mcp_requests_total` | Counter | `method` | Deprecated (removed in v0.8.0). Total MCP JSON-RPC requests by method |
-| `mcp_k8s_tool_calls_total` | Counter | `tool`, `status` | Deprecated (removed in v0.8.0). Total tool calls by tool name. `status` is `ok`, `error` or `denied` (blocked by permissions) |
-| `mcp_k8s_tool_call_duration_seconds` | Histogram | `tool` | Deprecated (removed in v0.8.0). Tool call duration in seconds |
-
-These names are deprecated since v0.7.0 and will be removed in v0.8.0, in
-favour of the OpenTelemetry metric `mcp.server.operation.duration`, exported
-over OTLP (see [Telemetry](../telemetry.md#old-metric-names)).
+There is no `/metrics` endpoint to scrape: v0.8.0 removed it along with the
+Prometheus metrics it served. The server's metric is the OpenTelemetry
+histogram `mcp.server.operation.duration`, exported over OTLP (see
+[OpenTelemetry export](#opentelemetry-export)). To chart it in Prometheus,
+send it to Prometheus's OTLP receiver or through a Collector;
+[Telemetry](../telemetry.md#removed-prometheus-metrics) maps the old queries
+to the new names.
 
 ## Health Checks
 

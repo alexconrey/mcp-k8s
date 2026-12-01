@@ -1,9 +1,6 @@
-use std::time::Instant;
-
 use k8s_openapi::api::apps::v1::ReplicaSet;
 use kube::api::ListParams;
 use kube::Api;
-use metrics::{counter, histogram};
 use serde::Deserialize;
 
 use crate::client::K8sClient;
@@ -13,12 +10,7 @@ use crate::telemetry;
 /// Try to handle a tool call. Returns `Some(result)` if the tool name is
 /// recognized, `None` if the caller should handle it.
 ///
-/// Emits `mcp_k8s_tool_calls_total{tool, status}` and
-/// `mcp_k8s_tool_call_duration_seconds{tool}` into the global `metrics`
-/// recorder for every recognized call. `status` is `ok`, `error`, or
-/// `denied` (for permission-blocked requests).
-///
-/// Also instruments the call with [`crate::telemetry::ToolCall`]: it records
+/// Instruments the call with [`crate::telemetry::ToolCall`]: it records
 /// into the current request span from [`crate::telemetry::server_span`] (or
 /// creates one) and emits the `mcp.server.operation.duration` metric event
 /// and a `tool call finished` log event. Inside a running `ToolCall` (an
@@ -30,10 +22,10 @@ pub async fn handle_tool(
     args: &serde_json::Value,
 ) -> Option<Result<String, String>> {
     if telemetry::tool_call_active() || !telemetry::is_known_tool(name) {
-        return handle_tool_metered(client, name, args).await;
+        return handle_tool_checked(client, name, args).await;
     }
     let call = telemetry::ToolCall::start(name, args);
-    let result = call.run(handle_tool_metered(client, name, args)).await;
+    let result = call.run(handle_tool_checked(client, name, args)).await;
     match &result {
         Some(r) => call.finish(r),
         None => call.abandon(),
@@ -41,16 +33,14 @@ pub async fn handle_tool(
     result
 }
 
-/// Permission check, dispatch and the `metrics` counters.
-async fn handle_tool_metered(
+/// The permission check, then dispatch.
+async fn handle_tool_checked(
     client: &K8sClient,
     name: &str,
     args: &serde_json::Value,
 ) -> Option<Result<String, String>> {
     if !client.permissions().is_tool_allowed(name) {
         let action = crate::permissions::ActionPermissions::action_for_tool(name);
-        counter!("mcp_k8s_tool_calls_total", "tool" => name.to_owned(), "status" => "denied")
-            .increment(1);
         if let Some(rule) = client.permissions().denied_by(name) {
             telemetry::record_denial(&rule);
         }
@@ -67,18 +57,7 @@ async fn handle_tool_metered(
         )));
     }
 
-    let start = Instant::now();
-    let result = handle_tool_inner(client, name, args).await;
-
-    if let Some(ref r) = result {
-        let status = if r.is_ok() { "ok" } else { "error" };
-        counter!("mcp_k8s_tool_calls_total", "tool" => name.to_owned(), "status" => status)
-            .increment(1);
-        histogram!("mcp_k8s_tool_call_duration_seconds", "tool" => name.to_owned())
-            .record(start.elapsed().as_secs_f64());
-    }
-
-    result
+    handle_tool_inner(client, name, args).await
 }
 
 async fn handle_tool_inner(

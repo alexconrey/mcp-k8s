@@ -64,7 +64,7 @@ mcp-k8s --disable pod-delete,service-delete  # Only block pod and service delete
 
 **Symptom**: HTTP requests to `/mcp` or `/mcp/sse` return `401 Unauthorized`.
 
-**Cause**: The server was started with `--auth-token` (or `AUTH_TOKEN` env var), which requires all requests (except `/healthz`, `/metrics`, `/swagger-ui`, and `/openapi.json`) to include a valid `Authorization: Bearer <token>` header.
+**Cause**: The server was started with `--auth-token` (or `AUTH_TOKEN` env var), which requires all requests (except `/healthz`, `/swagger-ui`, and `/openapi.json`) to include a valid `Authorization: Bearer <token>` header.
 
 **Fix**:
 
@@ -141,7 +141,15 @@ kubectl get events --field-selector involvedObject.name=<pod-name>
    kubectl top pods -n default
    ```
 
-Note: This only affects the `get_metrics` tool. The mcp-k8s server's own `/metrics` Prometheus endpoint works independently and does not require metrics-server.
+Note: This only affects the `get_metrics` tool. The server's own telemetry ([Telemetry](./telemetry.md)) doesn't need metrics-server.
+
+## `/metrics` returns 404
+
+**Symptom**: A Prometheus scrape of `/metrics` fails with `404 Not Found` (or `401 Unauthorized` when `--auth-token` is set).
+
+**Cause**: v0.8.0 removed the endpoint along with the Prometheus metrics it served (`mcp_k8s_tool_calls_total`, `mcp_k8s_tool_call_duration_seconds`, `mcp_requests_total`), deprecated since v0.7.0.
+
+**Fix**: Remove the scrape job and export the `mcp.server.operation.duration` histogram over OTLP instead. [Removed Prometheus metrics](./telemetry.md#removed-prometheus-metrics) shows how to send it to Prometheus and maps the old queries.
 
 ## Secret values not showing
 

@@ -20,7 +20,7 @@ Rust project with a library crate (`mcp_k8s`) and a binary crate (`mcp-k8s`).
 ```
 src/
 ├── lib.rs              # Public API re-exports
-├── main.rs             # Binary: stdio/HTTP/HTTPS modes, auth middleware, metrics, request spans
+├── main.rs             # Binary: stdio/HTTP/HTTPS modes, auth middleware, request spans
 ├── http_security.rs    # Binary: Host allowlist (DNS rebinding), cross-site blocking, optional CORS
 ├── otel.rs             # Binary only (`mod otel` in main.rs): OTLP pipeline, W3C trace context
 ├── cache.rs            # Optional in-memory response cache with TTL
@@ -57,7 +57,7 @@ src/
 │   ├── mod.rs          # Module re-exports
 │   ├── protocol.rs     # JSON-RPC 2.0 types (with utoipa schemas)
 │   ├── definitions.rs  # Tool inputSchema definitions (filtered by permissions)
-│   ├── handlers.rs     # Tool dispatch with permission checks + metrics recording
+│   ├── handlers.rs     # Tool dispatch with permission checks, instrumented with telemetry::ToolCall
 │   └── tests.rs        # MCP dispatch, permission filtering, tool count and steering tests
 └── resources/          # 50 resource modules + the shared pod template builder
     ├── mod.rs           # Aggregates all modules; adds "Preferred over apply_manifest" to every write tool
@@ -204,12 +204,16 @@ adds `resources()` to `resources/list`. Rules:
 - The Dockerfile copies `build.rs` and `skills/`; a new top-level input of
   the build must be copied too.
 
-**Observability**: Prometheus metrics at `/metrics`:
-`mcp_k8s_tool_calls_total{tool,status}` (`status` is `ok`, `error` or
-`denied`) and `mcp_k8s_tool_call_duration_seconds{tool}`, both emitted by the
-library's `mcp::handle_tool()`, plus `mcp_requests_total{method}` from the
-server. There is no separate errors counter. **Deprecated since v0.7.0,
-removed in v0.8.0** in favour of the OTel metric; their `# HELP` says so.
+**Observability**: the only metric is the OTel histogram
+`mcp.server.operation.duration` (see Telemetry below), and there is no
+Prometheus endpoint. v0.8.0 removed the Prometheus metrics deprecated in
+v0.7.0 (`mcp_k8s_tool_calls_total`, `mcp_k8s_tool_call_duration_seconds`,
+`mcp_requests_total`), along with `/metrics` and the `metrics` and
+`metrics-exporter-prometheus` crates. `main.rs` tests keep it that way:
+`metrics_endpoint_is_gone` and `removed_prometheus_metrics_are_gone` (the
+exported metrics are exactly the histogram, so a new metric extends its
+list). A new metric is a `tracing` event named in `telemetry::semconv`,
+never a `metrics`-crate instrument.
 Every write/delete/exec and every denied call also emits an `audit` event on
 the `mcp_k8s::audit` target (redacted, like the `tool call finished` event).
 
@@ -308,7 +312,6 @@ Axum-based HTTP server with endpoints:
 - `POST /mcp` — MCP JSON-RPC endpoint
 - `POST /mcp/sse` — SSE transport (Server-Sent Events)
 - `GET /healthz` — health check
-- `GET /metrics` — Prometheus metrics
 - `GET /swagger-ui` — interactive API docs
 - `GET /openapi.json` — OpenAPI spec
 
@@ -550,7 +553,7 @@ CI workflow (build, test, clippy, fmt) runs against them before merge.
 
 ```bash
 cargo build --release       # Build
-cargo test                  # 595 unit + 26 binary (router, telemetry, HTTP) + 12 integration + 36 guardrail + 15 namespace-allowlist + 8 skills + 9 typed-tool tests
+cargo test                  # 593 unit + 28 binary (router, telemetry, HTTP) + 12 integration + 36 guardrail + 15 namespace-allowlist + 8 skills + 9 typed-tool tests
 cargo test --no-default-features  # Same tests without `server` (what deckwatch compiles)
 cargo test --test k3s_integration -- --ignored --test-threads=2  # 13 k3s tests (needs Docker), as CI runs them
 cargo test --test k3s_workloads -- --ignored --test-threads=1  # k3s typed-tool and guardrail tests, as CI runs them
