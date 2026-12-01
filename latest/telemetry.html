@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-c0678842.js";
+            window.path_to_searchindex_js = "searchindex-598a6e47.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-b206b855.js"></script>
@@ -217,6 +217,7 @@ mcp-k8s --http
 <tr><td><code>OTEL_EXPORTER_OTLP_TIMEOUT</code> (and per-signal)</td><td><code>10000</code></td><td>Export timeout in milliseconds.</td></tr>
 <tr><td><code>OTEL_SERVICE_NAME</code></td><td><code>mcp-k8s</code></td><td><code>service.name</code>. <code>service.version</code> is set to the mcp-k8s version.</td></tr>
 <tr><td><code>OTEL_RESOURCE_ATTRIBUTES</code></td><td></td><td>More resource attributes. Put <code>k8s.cluster.name</code> here for a single-cluster deployment.</td></tr>
+<tr><td><code>POD_NAME</code>, <code>HOSTNAME</code></td><td></td><td><code>service.instance.id</code>, unless <code>OTEL_RESOURCE_ATTRIBUTES</code> sets it: <code>POD_NAME</code> (the Helm chart and the Kustomize manifests set it to the pod’s name), else <code>HOSTNAME</code>, else a random UUID chosen at startup. Replicas exporting to the same backend need different ids, or their metric series overwrite each other.</td></tr>
 <tr><td><code>OTEL_TRACES_SAMPLER</code>, <code>OTEL_TRACES_SAMPLER_ARG</code></td><td><code>parentbased_always_on</code></td><td>Trace sampling, e.g. <code>parentbased_traceidratio</code> and <code>0.25</code>.</td></tr>
 <tr><td><code>OTEL_{TRACES,METRICS,LOGS}_EXPORTER</code></td><td><code>otlp</code></td><td><code>none</code> turns one signal off.</td></tr>
 <tr><td><code>OTEL_SDK_DISABLED</code></td><td><code>false</code></td><td><code>true</code> turns all export off.</td></tr>
@@ -454,20 +455,17 @@ underscores: <code>mcp_method_name</code>, <code>gen_ai_tool_name</code>, <code>
 <code>mcp_k8s_action</code> and <code>mcp_k8s_decision</code>. A Collector’s Prometheus exporters
 use the same names.</p>
 <p>Prometheus takes the <code>job</code> label from <code>service.name</code> (<code>mcp-k8s</code>) and
-<code>instance</code> from <code>service.instance.id</code>, which mcp-k8s doesn’t set. A scrape
-used to label each pod; with more than one replica, give each pod its own
-<code>service.instance.id</code>, or their series collide. With the Helm chart, leave
-<code>otel.endpoint</code> empty and set:</p>
+<code>instance</code> from <code>service.instance.id</code>. mcp-k8s sets that to the pod name
+(<code>POD_NAME</code>, which the Helm chart and the Kustomize manifests set), so each
+replica keeps its own series, as a scrape used to label each pod. Without
+<code>POD_NAME</code> it uses <code>HOSTNAME</code>, and without either, a random UUID chosen at
+startup. A <code>service.instance.id</code> set in <code>OTEL_RESOURCE_ATTRIBUTES</code> (Helm
+<code>otel.resourceAttributes</code>) wins. With the Helm chart, leave <code>otel.endpoint</code>
+empty and set:</p>
 <pre><code class="language-yaml">otel:
   extraEnv:
     - name: OTEL_EXPORTER_OTLP_METRICS_ENDPOINT
       value: http://prometheus.monitoring:9090/api/v1/otlp/v1/metrics
-    - name: POD_NAME
-      valueFrom:
-        fieldRef:
-          fieldPath: metadata.name
-    - name: OTEL_RESOURCE_ATTRIBUTES
-      value: service.instance.id=$(POD_NAME)
 </code></pre>
 <h3 id="query-migration"><a class="header" href="#query-migration">Query migration</a></h3>
 <p><code>tool</code> is now <code>gen_ai_tool_name</code>, and <code>method</code> is <code>mcp_method_name</code>.</p>

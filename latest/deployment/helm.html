@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-c0678842.js";
+            window.path_to_searchindex_js = "../searchindex-598a6e47.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-b206b855.js"></script>
@@ -421,6 +421,11 @@ pin the API server with its endpoint IPs and ports (6443 on kubeadm and k3s,
 is empty. The chart has no Prometheus scrape configuration: the server has no
 <code>/metrics</code> endpoint since v0.8.0. To send the metric straight to Prometheus,
 see <a href="../telemetry.html#getting-the-histogram-into-prometheus">Getting the histogram into Prometheus</a>.</p>
+<p>The chart sets <code>POD_NAME</code> from the downward API, and the server makes it the
+<code>service.instance.id</code> resource attribute, so replicas’ telemetry stays apart.
+A <code>service.instance.id</code> in <code>otel.resourceAttributes</code> wins. If <code>extraEnv</code> or
+<code>otel.extraEnv</code> sets <code>POD_NAME</code>, the chart leaves it to them: a duplicate
+variable fails server-side apply.</p>
 <div class="table-wrapper">
 <table>
 <thead>

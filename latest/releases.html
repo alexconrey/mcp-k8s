@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-c0678842.js";
+            window.path_to_searchindex_js = "searchindex-598a6e47.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-b206b855.js"></script>
@@ -206,7 +206,7 @@
 </ul>
 <h2 id="pinning"><a class="header" href="#pinning">Pinning</a></h2>
 <p>As a library (<code>default-features = false</code> leaves out the HTTP server stack):</p>
-<pre><code class="language-toml">mcp-k8s = { git = "https://github.com/alexconrey/mcp-k8s.git", tag = "v0.7.0", default-features = false }
+<pre><code class="language-toml">mcp-k8s = { git = "https://github.com/alexconrey/mcp-k8s.git", tag = "v0.8.0", default-features = false }
 </code></pre>
 <p>Your crate must enable exactly one <code>k8s-openapi</code> version feature (for example <code>k8s-openapi = { version = "0.29", features = ["v1_33"] }</code>) and use the same <code>kube</code> major as mcp-k8s, because <code>K8sClient::new</code> takes a <code>kube::Client</code>.</p>
 <p>As a server: pin the image tag <code>vX.Y.Z</code> or the chart version <code>X.Y.Z</code>. Don’t run <code>:latest</code> or <code>:main</code> in production.</p>
@@ -217,6 +217,7 @@
 <tr><th>mcp-k8s</th><th>kube</th><th>k8s-openapi (feature)</th><th>Minimum Kubernetes</th><th>Minimum Rust (library)</th><th>Notes</th></tr>
 </thead>
 <tbody>
+<tr><td>0.8.x</td><td>5</td><td>0.29 (<code>v1_33</code>)</td><td>1.33</td><td>1.95</td><td>MCP protocol 2026-07-28 alongside 2025-11-25; Skills extension with bundled skills; metrics over OTLP only (no <code>/metrics</code>)</td></tr>
 <tr><td>0.7.x</td><td>5</td><td>0.29 (<code>v1_33</code>)</td><td>1.33</td><td>1.95</td><td>Secret values opt-in; MCP tool errors are <code>isError</code> results; namespace allowlist enforced everywhere; HTTP browser protections</td></tr>
 <tr><td>0.6.x</td><td>5</td><td>0.29 (<code>v1_33</code>)</td><td>1.33</td><td>1.95</td><td>Workload guardrails restrictive by default; <code>apply_manifest</code> off by default</td></tr>
 <tr><td>0.5.x</td><td>5</td><td>0.29 (<code>v1_33</code>)</td><td>1.33</td><td>1.95</td><td>OpenTelemetry telemetry (0.5.2)</td></tr>
@@ -226,7 +227,7 @@
 </div>
 <p>The k3s integration tests run against Kubernetes 1.35; set <code>MCP_K8S_K3S_TAG</code> to test another release, for example the 1.33 minimum.</p>
 <h3 id="deckwatch"><a class="header" href="#deckwatch">deckwatch</a></h3>
-<p>deckwatch vendors the library by tag. It’s on <strong>0.5.x</strong> and moves to 0.6/0.7 once it exposes the new policy settings: the <code>WorkloadPolicy</code>, <code>with_apply_manifest</code> and <code>with_secret_decode</code>, which <code>ActionPermissions::default()</code> now turns off.</p>
+<p>deckwatch vendors the library by tag. It’s on <strong>0.7.x</strong>, with its own settings for the <code>WorkloadPolicy</code>, <code>with_apply_manifest</code> and <code>with_secret_decode</code>. For 0.8, see the Upgrading notes in the <a href="https://github.com/alexconrey/mcp-k8s/blob/main/CHANGELOG.md">CHANGELOG</a>.</p>
 
                     </main>
 

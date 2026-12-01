@@ -37,7 +37,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-c0678842.js";
+            window.path_to_searchindex_js = "searchindex-598a6e47.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-b206b855.js"></script>
@@ -4516,7 +4516,7 @@ manifests match the bytes served.</li>
 </ul>
 <h2 id="pinning"><a class="header" href="#pinning">Pinning</a></h2>
 <p>As a library (<code>default-features = false</code> leaves out the HTTP server stack):</p>
-<pre><code class="language-toml">mcp-k8s = { git = "https://github.com/alexconrey/mcp-k8s.git", tag = "v0.7.0", default-features = false }
+<pre><code class="language-toml">mcp-k8s = { git = "https://github.com/alexconrey/mcp-k8s.git", tag = "v0.8.0", default-features = false }
 </code></pre>
 <p>Your crate must enable exactly one <code>k8s-openapi</code> version feature (for example <code>k8s-openapi = { version = "0.29", features = ["v1_33"] }</code>) and use the same <code>kube</code> major as mcp-k8s, because <code>K8sClient::new</code> takes a <code>kube::Client</code>.</p>
 <p>As a server: pin the image tag <code>vX.Y.Z</code> or the chart version <code>X.Y.Z</code>. Don’t run <code>:latest</code> or <code>:main</code> in production.</p>
@@ -4527,6 +4527,7 @@ manifests match the bytes served.</li>
 <tr><th>mcp-k8s</th><th>kube</th><th>k8s-openapi (feature)</th><th>Minimum Kubernetes</th><th>Minimum Rust (library)</th><th>Notes</th></tr>
 </thead>
 <tbody>
+<tr><td>0.8.x</td><td>5</td><td>0.29 (<code>v1_33</code>)</td><td>1.33</td><td>1.95</td><td>MCP protocol 2026-07-28 alongside 2025-11-25; Skills extension with bundled skills; metrics over OTLP only (no <code>/metrics</code>)</td></tr>
 <tr><td>0.7.x</td><td>5</td><td>0.29 (<code>v1_33</code>)</td><td>1.33</td><td>1.95</td><td>Secret values opt-in; MCP tool errors are <code>isError</code> results; namespace allowlist enforced everywhere; HTTP browser protections</td></tr>
 <tr><td>0.6.x</td><td>5</td><td>0.29 (<code>v1_33</code>)</td><td>1.33</td><td>1.95</td><td>Workload guardrails restrictive by default; <code>apply_manifest</code> off by default</td></tr>
 <tr><td>0.5.x</td><td>5</td><td>0.29 (<code>v1_33</code>)</td><td>1.33</td><td>1.95</td><td>OpenTelemetry telemetry (0.5.2)</td></tr>
@@ -4536,7 +4537,7 @@ manifests match the bytes served.</li>
 </div>
 <p>The k3s integration tests run against Kubernetes 1.35; set <code>MCP_K8S_K3S_TAG</code> to test another release, for example the 1.33 minimum.</p>
 <h3 id="deckwatch"><a class="header" href="#deckwatch">deckwatch</a></h3>
-<p>deckwatch vendors the library by tag. It’s on <strong>0.5.x</strong> and moves to 0.6/0.7 once it exposes the new policy settings: the <code>WorkloadPolicy</code>, <code>with_apply_manifest</code> and <code>with_secret_decode</code>, which <code>ActionPermissions::default()</code> now turns off.</p>
+<p>deckwatch vendors the library by tag. It’s on <strong>0.7.x</strong>, with its own settings for the <code>WorkloadPolicy</code>, <code>with_apply_manifest</code> and <code>with_secret_decode</code>. For 0.8, see the Upgrading notes in the <a href="https://github.com/alexconrey/mcp-k8s/blob/main/CHANGELOG.md">CHANGELOG</a>.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="permissions"><a class="header" href="#permissions">Permissions</a></h1>
 <p>mcp-k8s includes a built-in permission system that controls which CRUD actions are available to MCP clients. This is separate from Kubernetes RBAC – it controls which tools are exposed by the MCP server, while Kubernetes RBAC controls what the server’s service account can actually do in the cluster.</p>
@@ -4837,6 +4838,7 @@ mcp-k8s --http
 <tr><td><code>OTEL_EXPORTER_OTLP_TIMEOUT</code> (and per-signal)</td><td><code>10000</code></td><td>Export timeout in milliseconds.</td></tr>
 <tr><td><code>OTEL_SERVICE_NAME</code></td><td><code>mcp-k8s</code></td><td><code>service.name</code>. <code>service.version</code> is set to the mcp-k8s version.</td></tr>
 <tr><td><code>OTEL_RESOURCE_ATTRIBUTES</code></td><td></td><td>More resource attributes. Put <code>k8s.cluster.name</code> here for a single-cluster deployment.</td></tr>
+<tr><td><code>POD_NAME</code>, <code>HOSTNAME</code></td><td></td><td><code>service.instance.id</code>, unless <code>OTEL_RESOURCE_ATTRIBUTES</code> sets it: <code>POD_NAME</code> (the Helm chart and the Kustomize manifests set it to the pod’s name), else <code>HOSTNAME</code>, else a random UUID chosen at startup. Replicas exporting to the same backend need different ids, or their metric series overwrite each other.</td></tr>
 <tr><td><code>OTEL_TRACES_SAMPLER</code>, <code>OTEL_TRACES_SAMPLER_ARG</code></td><td><code>parentbased_always_on</code></td><td>Trace sampling, e.g. <code>parentbased_traceidratio</code> and <code>0.25</code>.</td></tr>
 <tr><td><code>OTEL_{TRACES,METRICS,LOGS}_EXPORTER</code></td><td><code>otlp</code></td><td><code>none</code> turns one signal off.</td></tr>
 <tr><td><code>OTEL_SDK_DISABLED</code></td><td><code>false</code></td><td><code>true</code> turns all export off.</td></tr>
@@ -5074,20 +5076,17 @@ underscores: <code>mcp_method_name</code>, <code>gen_ai_tool_name</code>, <code>
 <code>mcp_k8s_action</code> and <code>mcp_k8s_decision</code>. A Collector’s Prometheus exporters
 use the same names.</p>
 <p>Prometheus takes the <code>job</code> label from <code>service.name</code> (<code>mcp-k8s</code>) and
-<code>instance</code> from <code>service.instance.id</code>, which mcp-k8s doesn’t set. A scrape
-used to label each pod; with more than one replica, give each pod its own
-<code>service.instance.id</code>, or their series collide. With the Helm chart, leave
-<code>otel.endpoint</code> empty and set:</p>
+<code>instance</code> from <code>service.instance.id</code>. mcp-k8s sets that to the pod name
+(<code>POD_NAME</code>, which the Helm chart and the Kustomize manifests set), so each
+replica keeps its own series, as a scrape used to label each pod. Without
+<code>POD_NAME</code> it uses <code>HOSTNAME</code>, and without either, a random UUID chosen at
+startup. A <code>service.instance.id</code> set in <code>OTEL_RESOURCE_ATTRIBUTES</code> (Helm
+<code>otel.resourceAttributes</code>) wins. With the Helm chart, leave <code>otel.endpoint</code>
+empty and set:</p>
 <pre><code class="language-yaml">otel:
   extraEnv:
     - name: OTEL_EXPORTER_OTLP_METRICS_ENDPOINT
       value: http://prometheus.monitoring:9090/api/v1/otlp/v1/metrics
-    - name: POD_NAME
-      valueFrom:
-        fieldRef:
-          fieldPath: metadata.name
-    - name: OTEL_RESOURCE_ATTRIBUTES
-      value: service.instance.id=$(POD_NAME)
 </code></pre>
 <h3 id="query-migration"><a class="header" href="#query-migration">Query migration</a></h3>
 <p><code>tool</code> is now <code>gen_ai_tool_name</code>, and <code>method</code> is <code>mcp_method_name</code>.</p>
@@ -5562,6 +5561,11 @@ pin the API server with its endpoint IPs and ports (6443 on kubeadm and k3s,
 is empty. The chart has no Prometheus scrape configuration: the server has no
 <code>/metrics</code> endpoint since v0.8.0. To send the metric straight to Prometheus,
 see <a href="#getting-the-histogram-into-prometheus">Getting the histogram into Prometheus</a>.</p>
+<p>The chart sets <code>POD_NAME</code> from the downward API, and the server makes it the
+<code>service.instance.id</code> resource attribute, so replicas’ telemetry stays apart.
+A <code>service.instance.id</code> in <code>otel.resourceAttributes</code> wins. If <code>extraEnv</code> or
+<code>otel.extraEnv</code> sets <code>POD_NAME</code>, the chart leaves it to them: a duplicate
+variable fails server-side apply.</p>
 <div class="table-wrapper">
 <table>
 <thead>
@@ -5799,6 +5803,12 @@ spec:
               containerPort: 8080
               protocol: TCP
           env:
+            # The default OpenTelemetry service.instance.id, so replicas'
+            # telemetry stays apart.
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
             - name: MCP_K8S_LISTEN
               value: "0.0.0.0:8080"
           livenessProbe:
