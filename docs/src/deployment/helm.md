@@ -199,7 +199,9 @@ pin the API server with its endpoint IPs and ports (6443 on kubeadm and k3s,
 
 OTLP export of traces, the `mcp.server.operation.duration` metric and logs
 (see [Telemetry](../telemetry.md)). Nothing is exported while `otel.endpoint`
-is empty.
+is empty. The chart has no Prometheus scrape configuration: the server has no
+`/metrics` endpoint since v0.8.0. To send the metric straight to Prometheus,
+see [Getting the histogram into Prometheus](../telemetry.md#getting-the-histogram-into-prometheus).
 
 | Key | Default | Description |
 |-----|---------|-------------|

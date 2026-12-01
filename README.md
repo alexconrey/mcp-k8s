@@ -17,7 +17,6 @@ endpoint for in-cluster deployment.
 - **Watch/subscribe**: `watch_resource` tool observes resource changes over a time window
 - **MCP resources and prompts**: `resources/read` for direct `k8s://` URI access, built-in diagnostic prompts
 - **OpenTelemetry**: one SERVER span per MCP request, the `mcp.server.operation.duration` histogram and logs over OTLP (http/protobuf), named after the OpenTelemetry MCP conventions, with tool arguments redacted to an allowlist ([Telemetry](#telemetry))
-- **Prometheus metrics**: `GET /metrics` endpoint with request counts and tool call latency histograms
 - **Bearer token auth, TLS and browser protections**: `--auth-token`/`--auth-token-file` for HTTP authentication, `--tls-cert`/`--tls-key` for HTTPS, a `Host` allowlist against DNS rebinding, and no CORS or cross-site writes unless allowlisted
 - **Action permission controls**: disable create/update/delete globally or per-resource via CLI flags and env vars
 - **Namespace allowlisting**: restrict operations to specific namespaces
@@ -215,9 +214,23 @@ OTEL_RESOURCE_ATTRIBUTES=k8s.cluster.name=prod mcp-k8s --http
   `decode`, and never anything else: not Secret data, env values, exec
   commands, manifest or patch bodies, label or annotation values, selectors,
   plugin config or error messages. A canary test checks every tool's schema.
-- **Old metric names:** the Prometheus counters at `/metrics` stay as they
-  are for now; a later release will deprecate them in favour of
-  `mcp.server.operation.duration`.
+- **Prometheus metrics removed (v0.8.0):** `mcp_k8s_tool_calls_total`,
+  `mcp_k8s_tool_call_duration_seconds` and `mcp_requests_total`, deprecated
+  in v0.7.0, are gone, and so is `/metrics`, which served only them. Export
+  the histogram over OTLP instead. Prometheus's OTLP receiver (or a
+  Collector) names it `mcp_server_operation_duration_seconds`, with
+  underscores in label names:
+
+  | Before (v0.7) | After |
+  |---|---|
+  | `sum by (tool)(rate(mcp_k8s_tool_calls_total[5m]))` | `sum by (gen_ai_tool_name)(rate(mcp_server_operation_duration_seconds_count{mcp_method_name="tools/call"}[5m]))` |
+  | `status="error"` | `error_type!=""` |
+  | `status="denied"` | `mcp_k8s_decision="denied"` |
+  | `mcp_k8s_tool_call_duration_seconds{quantile="0.95"}` | `histogram_quantile(0.95, sum by (le, gen_ai_tool_name)(rate(mcp_server_operation_duration_seconds_bucket{mcp_method_name="tools/call"}[5m])))` |
+  | `sum by (method)(rate(mcp_requests_total[5m]))` | `sum by (mcp_method_name)(rate(mcp_server_operation_duration_seconds_count[5m]))` |
+
+  The Telemetry docs page has the full mapping, what counts differently, and
+  how to send the metric straight to Prometheus.
 
 Embedders get the same telemetry from the library (see
 [Library Usage](#library-usage)). The
@@ -368,7 +381,7 @@ page have the full recipe; the binary's `src/otel.rs` is a working example.
 ## Testing
 
 ```bash
-cargo test                                      # 567 unit + 26 binary + 11 integration + 36 guardrail + 15 namespace-allowlist + 9 typed-tool tests
+cargo test                                      # 565 unit + 28 binary + 11 integration + 36 guardrail + 15 namespace-allowlist + 9 typed-tool tests
 cargo test --no-default-features                # the same, as library consumers build it
 cargo test --test k3s_integration -- --ignored  # 13 k3s tests (needs Docker)
 cargo test --test k3s_workloads -- --ignored --test-threads=1  # 3 k3s tests for the typed tools and guardrails

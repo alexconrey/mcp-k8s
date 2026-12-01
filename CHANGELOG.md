@@ -12,6 +12,37 @@ release workflow refuses a tag that doesn't match `Cargo.toml`,
 
 ## [Unreleased]
 
+### Breaking changes
+- **The deprecated Prometheus metrics and the `/metrics` endpoint are
+  removed.** `mcp_k8s_tool_calls_total{tool,status}`,
+  `mcp_k8s_tool_call_duration_seconds{tool}` (recorded by the library's
+  `mcp::handle_tool` through the `metrics` crate) and
+  `mcp_requests_total{method}` (binary), deprecated in v0.7.0, are gone. They
+  were all `/metrics` served, so the endpoint is gone too: it answers 404, or
+  401 when `--auth-token` is set. The OpenTelemetry histogram
+  `mcp.server.operation.duration`, exported over OTLP, carries the same
+  data. The library no longer depends on `metrics`, and the binary no longer
+  on `metrics-exporter-prometheus`. The Helm chart and the Kustomize
+  manifests never scraped `/metrics`, so they're unchanged.
+  **Upgrading:**
+  - Server operators: remove scrape jobs for `/metrics`, export over OTLP
+    (`OTEL_EXPORTER_OTLP_ENDPOINT`, Helm `otel.*`) to a Collector or to
+    Prometheus's OTLP receiver, and move dashboards and alerts to
+    `mcp_server_operation_duration_seconds_*`, as Prometheus names the
+    histogram, with underscored labels. For example,
+    `sum by (tool)(rate(mcp_k8s_tool_calls_total[5m]))` becomes
+    `sum by (gen_ai_tool_name)(rate(mcp_server_operation_duration_seconds_count{mcp_method_name="tools/call"}[5m]))`,
+    `status="error"` becomes `error_type!=""` and `status="denied"` becomes
+    `mcp_k8s_decision="denied"`. The Telemetry docs page
+    ([Removed Prometheus metrics](docs/src/telemetry.md#removed-prometheus-metrics))
+    maps every old query, latency included, and lists what counts
+    differently.
+  - Library users (deckwatch): `handle_tool` no longer records anything
+    through the `metrics` facade, so a `metrics` recorder gets nothing from
+    mcp-k8s. The same data is the `mcp.server.operation.duration` event that
+    `tracing-opentelemetry`'s `MetricsLayer` turns into a histogram. The
+    public API is unchanged.
+
 ### Changed
 
 - The container image and the pinned toolchain (`rust-toolchain.toml`) build
