@@ -2082,14 +2082,7 @@ mod telemetry_tests {
             .contains("not allowed"));
 
         let spans = server_spans(&h);
-        let names: Vec<_> = h
-            .spans
-            .get_finished_spans()
-            .unwrap()
-            .iter()
-            .map(|s| format!("{} {:?}", s.name, s.span_kind))
-            .collect();
-        assert_eq!(spans.len(), 1, "{names:?}");
+        assert_eq!(spans.len(), 1);
         let a = attrs(&spans[0]);
         assert_eq!(a[semconv::MCP_K8S_DECISION], s("denied"));
         assert_eq!(a[semconv::MCP_K8S_DENIED_RULE], s("global:create"));
