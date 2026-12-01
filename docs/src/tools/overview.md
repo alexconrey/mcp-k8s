@@ -22,7 +22,7 @@ mcp-k8s exposes 210 tools covering every GA Kubernetes resource type plus CRDs, 
 | `get_deployment` | Read | Get deployment detail with pods and ingresses |
 | `get_deployment_history` | Read | List ReplicaSet revision history |
 | `create_deployment` | Create | Create a deployment (full pod template, rollout strategy) |
-| `update_deployment` | Update | Patch a deployment (any pod template field, replicas, strategy; dry-run checked) |
+| `update_deployment` | Update | Patch a deployment (any pod template field, replicas, strategy, its own annotations; dry-run checked) |
 | `delete_deployment` | Delete | Delete a deployment |
 | `restart_deployment` | Update | Trigger a rolling restart |
 | `scale_deployment` | Update | Scale replica count |

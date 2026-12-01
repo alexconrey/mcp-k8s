@@ -283,7 +283,7 @@ pub fn tool_definitions() -> Vec<serde_json::Value> {
         serde_json::json!({
             "name": "update_daemonset",
             "description": format!(
-                "Update (patch) an existing DaemonSet: update_strategy and any container or pod field. {}",
+                "Update (patch) an existing DaemonSet: update_strategy, the DaemonSet's own annotations, and any container or pod field. {}",
                 podspec::UPDATE_DESCRIPTION
             ),
             "inputSchema": update_daemonset_schema()
@@ -426,15 +426,17 @@ async fn update_daemonset(client: &K8sClient, args: &serde_json::Value) -> Resul
     if let Some(template) = podspec::build_template_patch(&args, target.as_deref())? {
         spec.insert("template".into(), template);
     }
-    if spec.is_empty() {
-        return Err("Nothing to update: give at least one field, e.g. image".to_string());
-    }
+    let Some(patch) = podspec::build_update_patch(&args, spec)? else {
+        return Err(
+            "Nothing to update: give at least one field, e.g. image or annotations".to_string(),
+        );
+    };
 
     let patched = crate::policy::patch_checked(
         client,
         &ds_api,
         name,
-        json!({ "spec": spec }),
+        patch,
         PatchKind::Strategic,
         Source::Typed,
     )

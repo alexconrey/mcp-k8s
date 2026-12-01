@@ -224,7 +224,7 @@ pub fn tool_definitions() -> Vec<serde_json::Value> {
         serde_json::json!({
             "name": "create_deployment",
             "description": format!(
-                "Create a Deployment (pods selected by app=<name>). Deployment settings: replicas, strategy (RollingUpdate with max_surge/max_unavailable, or Recreate), min_ready_seconds, revision_history_limit, progress_deadline_seconds, pod_annotations. {}",
+                "Create a Deployment (pods selected by app=<name>). Deployment settings: replicas, strategy (RollingUpdate with max_surge/max_unavailable, or Recreate), min_ready_seconds, revision_history_limit, progress_deadline_seconds. annotations go on the Deployment itself (metadata.annotations), pod_annotations on its pod template. {}",
                 podspec::CREATE_DESCRIPTION
             ),
             "inputSchema": create_deployment_schema()
@@ -232,7 +232,7 @@ pub fn tool_definitions() -> Vec<serde_json::Value> {
         serde_json::json!({
             "name": "update_deployment",
             "description": format!(
-                "Update (patch) an existing Deployment: replicas, strategy, rollout settings, and any container or pod field (image, env, env_from, resources, probes, volumes, …). {}",
+                "Update (patch) an existing Deployment: replicas, strategy, rollout settings, the Deployment's own annotations (no rollout), and any container or pod field (image, env, env_from, resources, probes, volumes, pod_annotations, …). {}",
                 podspec::UPDATE_DESCRIPTION
             ),
             "inputSchema": update_deployment_schema()
@@ -311,7 +311,7 @@ pub fn tool_definitions() -> Vec<serde_json::Value> {
         }),
         serde_json::json!({
             "name": "update_deployment_annotations",
-            "description": "Replace pod template annotations on a deployment. The supplied annotations replace the entire existing set — send the full desired annotation map. To clear all annotations, send an empty object.",
+            "description": "Set annotations on a Deployment's pod template (spec.template.metadata.annotations), not on the Deployment itself. Every pod gets them, and changing them rolls the pods, like an image change. Keys given are added or replaced and keys left out are kept (strategic merge), so this can't remove a key. For the Deployment's own annotations (metadata.annotations), for example to opt the Deployment into something that reads its annotations, use update_deployment with annotations.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -319,7 +319,7 @@ pub fn tool_definitions() -> Vec<serde_json::Value> {
                     "name": { "type": "string", "description": "Deployment name" },
                     "annotations": {
                         "type": "object",
-                        "description": "Full desired set of pod template annotations as key-value string pairs",
+                        "description": "Pod template annotations to add or replace (spec.template.metadata.annotations), as key-value string pairs; other keys are kept. Not the Deployment's own annotations",
                         "additionalProperties": { "type": "string" }
                     }
                 },
@@ -506,19 +506,19 @@ async fn update_deployment(client: &K8sClient, args: &serde_json::Value) -> Resu
     if let Some(template) = podspec::build_template_patch(&args, target.as_deref())? {
         spec.insert("template".into(), template);
     }
-    if spec.is_empty() {
+    let Some(patch) = podspec::build_update_patch(&args, spec)? else {
         return Err(
             "Nothing to update: give at least one field, e.g. image, replicas, env, env_from, resources, \
-             liveness_probe, readiness_probe, startup_probe, volumes or strategy"
+             liveness_probe, readiness_probe, startup_probe, volumes, strategy or annotations"
                 .to_string(),
         );
-    }
+    };
 
     let patched = crate::policy::patch_checked(
         client,
         &dep_api,
         name,
-        json!({ "spec": spec }),
+        patch,
         PatchKind::Strategic,
         Source::Typed,
     )
@@ -1105,10 +1105,77 @@ mod tests {
             "startup_probe",
             "container",
             "strategy",
+            "annotations",
+            "pod_annotations",
         ] {
             assert!(props.contains_key(key), "missing {key}");
         }
         assert!(!props.contains_key("labels"), "labels have their own tool");
+        assert_eq!(
+            props["annotations"]["additionalProperties"]["type"],
+            serde_json::json!(["string", "null"]),
+            "a null value removes a key"
+        );
+    }
+
+    #[test]
+    fn annotation_descriptions_say_which_object_they_change() {
+        let defs = tool_definitions();
+        let tool = |name: &str| {
+            defs.iter()
+                .find(|d| d["name"] == name)
+                .unwrap_or_else(|| panic!("{name}"))
+                .clone()
+        };
+        let text = |v: &serde_json::Value| v.as_str().unwrap().to_string();
+
+        // update_deployment_annotations: the pod template, and it says so.
+        let desc = text(&tool("update_deployment_annotations")["description"]);
+        for part in [
+            "pod template (spec.template.metadata.annotations), not on the Deployment itself",
+            "rolls the pods",
+            "keys left out are kept",
+            "For the Deployment's own annotations (metadata.annotations)",
+            "use update_deployment with annotations",
+        ] {
+            assert!(desc.contains(part), "missing {part:?}: {desc}");
+        }
+
+        // update_deployment: annotations is the Deployment's own,
+        // pod_annotations the pod template's.
+        let update = tool("update_deployment");
+        assert!(
+            text(&update["description"]).contains("the Deployment's own annotations (no rollout)")
+        );
+        let props = &update["inputSchema"]["properties"];
+        let own = text(&props["annotations"]["description"]);
+        assert!(
+            own.contains("on the Deployment itself (metadata.annotations), not on its pods"),
+            "{own}"
+        );
+        assert!(own.contains("a null value removes that key"), "{own}");
+        assert!(own.contains("no pods are replaced"), "{own}");
+        let pods = text(&props["pod_annotations"]["description"]);
+        assert!(
+            pods.contains("on the pod template (spec.template.metadata.annotations)"),
+            "{pods}"
+        );
+        assert!(pods.contains("rolls out new pods"), "{pods}");
+        assert!(pods.contains("For the Deployment's own annotations use annotations"));
+
+        // create_deployment: the same split.
+        let create = tool("create_deployment");
+        let props = &create["inputSchema"]["properties"];
+        let own = text(&props["annotations"]["description"]);
+        assert!(
+            own.contains("on the Deployment itself (metadata.annotations), not on its pods"),
+            "{own}"
+        );
+        let pods = text(&props["pod_annotations"]["description"]);
+        assert!(
+            pods.contains("on the pod template (spec.template.metadata.annotations)"),
+            "{pods}"
+        );
     }
 
     #[test]

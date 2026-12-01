@@ -52,7 +52,8 @@ It takes every [pod template argument](./pod-template.md): the single-container 
 | `revision_history_limit` | integer | No | |
 | `progress_deadline_seconds` | integer | No | |
 | `selector` | object | No | Pod selector labels (default `{app: <name>}`) |
-| `pod_annotations` | object | No | Pod template annotations |
+| `annotations` | object | No | Annotations on the Deployment itself (`metadata.annotations`), not on its pods |
+| `pod_annotations` | object | No | Annotations on the pod template (`spec.template.metadata.annotations`), which every pod gets |
 
 Pods get the secure defaults (non-root, seccomp RuntimeDefault, no privilege escalation, drop ALL capabilities, no service account token). For images that must run as root, set `security_context: {"run_as_non_root": false}`. Privileged mode, host namespaces/paths/ports and extra capabilities are rejected unless the server allows them.
 
@@ -79,6 +80,11 @@ Example:
 
 Update (strategic merge patch) an existing Deployment. Preferred over `apply_manifest`. It takes the same fields as `create_deployment`, all optional, plus `container` (which container the single-container fields change). Only the given fields change. See [Updates](./pod-template.md#updates).
 
+`annotations` and `pod_annotations` change different objects:
+
+- `annotations` are the Deployment's own (`metadata.annotations`). They merge: keys given are added or replaced, other keys are kept, and a `null` value removes that key. The pod template doesn't change, so the pods aren't replaced. An update can set `annotations` alone.
+- `pod_annotations` are the pod template's (`spec.template.metadata.annotations`). They merge too, and changing them rolls the pods, like an image change.
+
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `namespace` | string | Yes | Kubernetes namespace |
@@ -91,8 +97,30 @@ Update (strategic merge patch) an existing Deployment. Preferred over `apply_man
 | `container` | string | No | Target container (default: the one named after the Deployment, or the only one) |
 | *any pod template field* | | No | `resources`, `volumes`, `volume_mounts`, `security_context`, `tolerations`, `affinity`, `init_containers`, … |
 | `strategy`, `min_ready_seconds`, `revision_history_limit`, `progress_deadline_seconds` | | No | Rollout settings |
+| `annotations` | object | No | The Deployment's own annotations (`metadata.annotations`), merged; a `null` value removes a key. No rollout |
+| `pod_annotations` | object | No | Pod template annotations (`spec.template.metadata.annotations`), merged. Rolls the pods |
 
-The patch is dry-run and its result checked against the guardrails before it is written. That means an update also can't modify a Deployment that already breaks the policy.
+The patch, `annotations` included, is dry-run and its result checked against the guardrails before it is written, then sent once with the dry run's `resourceVersion`. That means an update also can't modify a Deployment that already breaks the policy.
+
+Example: add one annotation to the Deployment and remove another, without restarting any pods.
+
+```json
+{
+  "namespace": "default",
+  "name": "my-app",
+  "annotations": { "example.com/backup": "enabled", "example.com/legacy-flag": null }
+}
+```
+
+### update_deployment_annotations
+
+Set annotations on a Deployment's **pod template** (`spec.template.metadata.annotations`), not on the Deployment itself. Every pod gets them, and changing them rolls the pods, like an image change. Keys given are added or replaced and keys left out are kept (strategic merge), so this tool can't remove a key. For the Deployment's own annotations (`metadata.annotations`), use `update_deployment` with `annotations`. The result is dry-run and checked against the guardrails before it is written.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `namespace` | string | Yes | Kubernetes namespace |
+| `name` | string | Yes | Deployment name |
+| `annotations` | object | Yes | Pod template annotations to add or replace, as string values |
 
 ### delete_deployment
 

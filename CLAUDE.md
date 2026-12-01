@@ -299,6 +299,16 @@ behind the default-on `server` feature, which the `mcp-k8s` binary requires.
   (see [Releasing](#releasing)).
 - deckwatch relies on the namespace allowlist and `ActionPermissions` being
   enforced by every tool.
+- **Keep the workload update tools' write shape.** deckwatch runs
+  `update_deployment` with its write held back: reads and `dryRun=All`
+  requests reach the API server, and deckwatch adds its plugins' changes to
+  the one real write and sends it once. That write is the strategic merge
+  patch from `policy::patch_checked`: a dry run, then exactly one real patch
+  carrying the dry run's `resourceVersion`. Don't move these tools to
+  server-side apply or JSON patch, and don't add a second write. Their patch
+  comes from `podspec::build_update_patch`: `spec` plus the object's own
+  `annotations` under top-level `metadata`, with `null` values (strategic
+  merge removes those keys).
 - `mcp_k8s::skills` is library API too (`SkillRegistry`, `Skill`,
   `RequestError`, `lint`). `build.rs` runs in consumers' builds and embeds
   `skills/`, which a git dependency checks out with the rest of the repo.
@@ -562,7 +572,7 @@ mcp-k8s/
 ├── build.rs                # Embeds skills/ into the library
 ├── tests/
 │   ├── integration.rs      # Tower-test mock integration tests (12 tests)
-│   ├── guardrails.rs       # Mock-API guardrail tests for the typed tools; apply_manifest off by default / raw when enabled; approve_csr identity check; exec_pod node-access check (36 tests)
+│   ├── guardrails.rs       # Mock-API guardrail tests for the typed tools (incl. the update tools' dry-run/write sequence and request bodies); apply_manifest off by default / raw when enabled; approve_csr identity check; exec_pod node-access check (39 tests)
 │   ├── namespace_allowlist.rs # Every namespaced tool refuses a namespace outside the allowlist offline; omitted-namespace, namespace-object and drain_node cases (15 tests)
 │   ├── skills.rs           # Bundled-skill lint (format, limits, references, tool names, manifests) + a JSON-RPC harness for the Skills extension (8 tests)
 │   ├── typed_tools.rs      # Mock-API request-body tests for ConfigMap/Secret/PVC/PDB/SA/HPA/RBAC tools (9 tests)
@@ -626,7 +636,7 @@ CI workflow (build, test, clippy, fmt) runs against them before merge.
 
 ```bash
 cargo build --release       # Build
-cargo test                  # 627 unit + 57 binary (router, telemetry, HTTP, protocol) + 12 integration + 36 guardrail + 15 namespace-allowlist + 8 skills + 9 typed-tool tests
+cargo test                  # 632 unit + 57 binary (router, telemetry, HTTP, protocol) + 12 integration + 39 guardrail + 15 namespace-allowlist + 8 skills + 9 typed-tool tests
 cargo test --no-default-features  # Same tests without `server` (what deckwatch compiles)
 cargo test --test k3s_integration -- --ignored --test-threads=2  # 13 k3s tests (needs Docker), as CI runs them
 cargo test --test k3s_workloads -- --ignored --test-threads=1  # k3s typed-tool and guardrail tests, as CI runs them

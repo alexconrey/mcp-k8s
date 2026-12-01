@@ -12,6 +12,41 @@ release workflow refuses a tag that doesn't match `Cargo.toml`,
 
 ## [Unreleased]
 
+### Added
+
+- **`update_deployment` takes `annotations`: the Deployment's own
+  (`metadata.annotations`).** Until now there was no typed way to change
+  them on an existing Deployment: `pod_annotations` and
+  `update_deployment_annotations` both change the pod template's. They
+  merge: keys given are added or replaced, other keys are kept, and a `null`
+  value removes that key. The pod template doesn't change, so no pods are
+  replaced, and an update may set `annotations` alone. They go into the same
+  strategic merge patch as every other field, so they get the same dry run,
+  guardrail check and single write carrying the dry run's
+  `resourceVersion`. `update_statefulset`, `update_daemonset` and
+  `update_cronjob` take them too, since all four build their patch with the
+  same helper (`resources::podspec::build_update_patch`, new public API).
+  - For library users that intercept the write (deckwatch): the update
+    patch may now carry `metadata.annotations`, with `null` values, next to
+    `metadata.resourceVersion`. It's still one dry run followed by one
+    strategic merge patch.
+
+### Changed
+
+- **Annotation descriptions say which object they change.**
+  - `update_deployment_annotations` says it sets the pod template's
+    annotations (`spec.template.metadata.annotations`), which rolls the
+    pods, and points to `update_deployment`'s `annotations` for the
+    Deployment's own. Its old description also said the map replaced the
+    whole set and that an empty object cleared it. The tool has always sent a
+    strategic merge patch, which merges, so it now says that keys left out
+    are kept and that it can't remove a key. Its behaviour is unchanged.
+  - The workload tools' `annotations` and `pod_annotations` arguments name
+    their target on create and update: the object itself
+    (`metadata.annotations`), or the pod template (`spec.template` or, for
+    CronJobs, `spec.jobTemplate.spec.template`). The update tools'
+    descriptions mention `annotations`.
+
 ## [0.8.0] - 2026-12-01
 
 MCP protocol revision 2026-07-28 alongside 2025-11-25; Agent Skills over MCP

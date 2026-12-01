@@ -54,6 +54,7 @@ struct Seen {
     method: http::Method,
     path: String,
     query: String,
+    content_type: String,
     body: Value,
 }
 
@@ -78,12 +79,19 @@ fn serve(handle: Handle, responses: Vec<(u16, Value)>) -> tokio::task::JoinHandl
             let method = req.method().clone();
             let path = req.uri().path().to_string();
             let query = req.uri().query().unwrap_or("").to_string();
+            let content_type = req
+                .headers()
+                .get(http::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_string();
             let bytes = req.into_body().collect_bytes().await.unwrap();
             let body_in = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
             seen.push(Seen {
                 method,
                 path,
                 query,
+                content_type,
                 body: body_in,
             });
             send.send_response(respond(status, &body));
@@ -962,6 +970,134 @@ async fn update_deployment_dry_runs_then_writes_with_a_resource_version_precondi
         json!([{ "name": "web", "image": "nginx:1.28" }])
     );
     assert_eq!(real.body["metadata"]["resourceVersion"], "41");
+}
+
+#[tokio::test]
+async fn update_deployment_sets_only_its_own_annotations_through_the_guarded_patch() {
+    // An update with nothing but the Deployment's own annotations is
+    // accepted. No container field, so no GET: one strategic merge dry run,
+    // then exactly one strategic merge write with the dry run's
+    // resourceVersion. The annotations sit in the top-level metadata (not
+    // the pod template), and the null is sent so the API server removes it.
+    let (client, handle) = strict_client();
+    let server = serve(
+        handle,
+        vec![(200, clean_deployment("41")), (200, clean_deployment("42"))],
+    );
+    let annotations = json!({ "example.com/opt-in": "true", "example.com/stale": null });
+    handle_tool(
+        &client,
+        "update_deployment",
+        &json!({ "namespace": "default", "name": "web", "annotations": annotations }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let seen = finish(client, server).await;
+    assert_eq!(seen.len(), 2, "{seen:#?}");
+    let (dry, real) = (&seen[0], &seen[1]);
+    for req in [dry, real] {
+        assert_eq!(req.method, http::Method::PATCH);
+        assert_eq!(req.path, "/apis/apps/v1/namespaces/default/deployments/web");
+        assert_eq!(req.content_type, "application/strategic-merge-patch+json");
+    }
+    assert!(dry.query.contains("dryRun=All"), "{}", dry.query);
+    assert!(!real.query.contains("dryRun"), "{}", real.query);
+    assert_eq!(
+        dry.body,
+        json!({ "metadata": { "annotations": annotations } })
+    );
+    assert_eq!(
+        real.body,
+        json!({ "metadata": { "annotations": annotations, "resourceVersion": "41" } })
+    );
+}
+
+/// A minimal clean workload of `kind` for the mock API server.
+fn clean_workload(api_version: &str, kind: &str, rv: &str) -> Value {
+    let template = json!({ "metadata": { "labels": { "app": "web" } }, "spec": { "containers": [{ "name": "web", "image": "nginx" }] } });
+    let selector = json!({ "matchLabels": { "app": "web" } });
+    let spec = match kind {
+        "CronJob" => {
+            json!({ "schedule": "0 3 * * *", "jobTemplate": { "spec": { "template": template } } })
+        }
+        "StatefulSet" => {
+            json!({ "serviceName": "web", "selector": selector, "template": template })
+        }
+        _ => json!({ "selector": selector, "template": template }),
+    };
+    json!({
+        "apiVersion": api_version, "kind": kind,
+        "metadata": { "name": "web", "namespace": "default", "resourceVersion": rv },
+        "spec": spec
+    })
+}
+
+#[tokio::test]
+async fn other_workload_update_tools_set_their_own_annotations_the_same_way() {
+    for (tool, api_version, kind, path) in [
+        (
+            "update_statefulset",
+            "apps/v1",
+            "StatefulSet",
+            "/apis/apps/v1/namespaces/default/statefulsets/web",
+        ),
+        (
+            "update_daemonset",
+            "apps/v1",
+            "DaemonSet",
+            "/apis/apps/v1/namespaces/default/daemonsets/web",
+        ),
+        (
+            "update_cronjob",
+            "batch/v1",
+            "CronJob",
+            "/apis/batch/v1/namespaces/default/cronjobs/web",
+        ),
+    ] {
+        let object = clean_workload(api_version, kind, "8");
+        let (client, handle) = strict_client();
+        let server = serve(handle, vec![(200, object.clone()), (200, object)]);
+        handle_tool(
+            &client,
+            tool,
+            &json!({ "namespace": "default", "name": "web", "annotations": { "example.com/owner": "team-a", "example.com/stale": null } }),
+        )
+        .await
+        .unwrap()
+        .unwrap_or_else(|e| panic!("{tool}: {e}"));
+        let seen = finish(client, server).await;
+        assert_eq!(seen.len(), 2, "{tool}: {seen:#?}");
+        assert!(seen[0].query.contains("dryRun=All"), "{tool}");
+        assert_eq!(seen[1].path, path, "{tool}");
+        assert_eq!(
+            seen[1].body,
+            json!({ "metadata": { "annotations": { "example.com/owner": "team-a", "example.com/stale": null }, "resourceVersion": "8" } }),
+            "{tool}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn annotations_only_update_of_a_privileged_deployment_is_refused() {
+    // Annotations get the same check as any other field: the dry run's
+    // result breaks the policy, so nothing is written.
+    let (client, handle) = strict_client();
+    let mut privileged = clean_deployment("5");
+    privileged["spec"]["template"] = privileged_template();
+    let server = serve(handle, vec![(200, privileged)]);
+    let err = handle_tool(
+        &client,
+        "update_deployment",
+        &json!({ "namespace": "default", "name": "web", "annotations": { "example.com/opt-in": "true" } }),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert!(err.contains("--allow-privileged"), "{err}");
+    let seen = finish(client, server).await;
+    assert_eq!(seen.len(), 1, "the dry run only: {seen:#?}");
+    assert!(seen[0].query.contains("dryRun=All"), "{}", seen[0].query);
 }
 
 #[tokio::test]
