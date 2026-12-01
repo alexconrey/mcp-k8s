@@ -17,7 +17,6 @@ mcp-k8s is configured through CLI arguments and environment variables. Every fla
 | `/mcp` | POST | MCP JSON-RPC 2.0 endpoint (Streamable HTTP, protocol revisions 2026-07-28 and 2025-11-25; see [Protocol Support](../protocol.md)) |
 | `/mcp/sse` | POST | MCP JSON-RPC 2.0 via Server-Sent Events (SSE) transport |
 | `/healthz` | GET | Health check (returns `ok`) |
-| `/metrics` | GET | Prometheus metrics (request counts, tool call durations) |
 | `/swagger-ui` | GET | OpenAPI / Swagger UI |
 | `/openapi.json` | GET | OpenAPI JSON spec |
 
@@ -147,7 +146,7 @@ mcp-k8s uses the standard [kube-rs](https://github.com/kube-rs/kube) client conf
 
 | Flag | Env Var | Default | Description |
 |------|---------|---------|-------------|
-| `--auth-token` | `AUTH_TOKEN` | *(none)* | When set, all HTTP requests (except `/healthz`, `/metrics`, `/swagger-ui`, and `/openapi.json`) must include an `Authorization: Bearer <token>` header. Unauthorized requests receive a 401 response. Prefer `AUTH_TOKEN` or `--auth-token-file`: command-line arguments are visible through `ps`. |
+| `--auth-token` | `AUTH_TOKEN` | *(none)* | When set, all HTTP requests (except `/healthz`, `/swagger-ui`, and `/openapi.json`) must include an `Authorization: Bearer <token>` header. Unauthorized requests receive a 401 response. Prefer `AUTH_TOKEN` or `--auth-token-file`: command-line arguments are visible through `ps`. |
 | `--auth-token-file` | `AUTH_TOKEN_FILE` | *(none)* | Read the token from a file (trailing newline stripped), e.g. a mounted Kubernetes Secret. An empty file is a startup error. |
 
 Without a token, the server logs a warning at startup when `--listen` isn't a loopback address: anyone who can reach it can use every enabled tool.

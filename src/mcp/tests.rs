@@ -1,27 +1,22 @@
 use crate::permissions::{Action, ActionPermissions};
 
 // ---------------------------------------------------------------------------
-// handle_tool metrics tests
+// handle_tool exit paths
 // ---------------------------------------------------------------------------
 //
-// These tests verify behaviour and metric emission for the three distinct exit
-// paths in handle_tool():
-//   1. Permission denied  → Some(Err), emits status="denied"
-//   2. Unknown tool       → None,      no metric emitted
+// The three distinct exit paths in handle_tool():
+//   1. Permission denied  → Some(Err)
+//   2. Unknown tool       → None
 //   3. Ok / error         → tested via the integration tests in tests/integration.rs
 //
-// A fresh PrometheusRecorder is installed as a thread-local override via
-// metrics::with_local_recorder so tests don't interfere with each other or
-// with any global recorder. block_in_place + Handle::block_on drives the
-// async future from inside the sync closure.
+// Their telemetry is tested in telemetry/tests.rs
+// (denied_call_records_decision_and_rule, unknown_tool_emits_nothing).
 
 #[cfg(test)]
-mod handle_tool_metrics {
+mod handle_tool_exit_paths {
     use http::{Request, Response};
     use kube::client::Body;
     use kube::Client;
-    use metrics_exporter_prometheus::PrometheusBuilder;
-    use tokio::task;
     use tower_test::mock;
 
     use crate::permissions::ActionPermissions;
@@ -35,21 +30,7 @@ mod handle_tool_metrics {
         (K8sClient::new(client, vec![], perms), handle)
     }
 
-    /// Drive an async future inside a metrics::with_local_recorder closure.
-    /// Requires a multi-thread runtime so block_in_place is available.
-    macro_rules! with_recorder {
-        ($recorder:expr, $fut:expr) => {
-            task::block_in_place(|| {
-                metrics::with_local_recorder(&$recorder, || {
-                    tokio::runtime::Handle::current().block_on($fut)
-                })
-            })
-        };
-    }
-
-    // -- behaviour tests (no recorder needed) ---------------------------------
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    #[tokio::test]
     async fn unknown_tool_returns_none() {
         let (client, _h) = mock_client_with_permissions(ActionPermissions::default());
         let result =
@@ -57,7 +38,7 @@ mod handle_tool_metrics {
         assert!(result.is_none(), "unknown tool should return None");
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    #[tokio::test]
     async fn denied_tool_returns_error() {
         // disable_create=true, so create_deployment is denied
         let perms = ActionPermissions::new(true, false, false, vec![], true, true);
@@ -67,55 +48,6 @@ mod handle_tool_metrics {
         assert!(
             matches!(result, Some(Err(_))),
             "denied tool should return Some(Err)"
-        );
-    }
-
-    // -- metric emission tests ------------------------------------------------
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
-    async fn denied_tool_emits_denied_status_metric() {
-        let recorder = PrometheusBuilder::new().build_recorder();
-        let prom = recorder.handle();
-
-        let perms = ActionPermissions::new(true, false, false, vec![], true, true);
-        let (client, _h) = mock_client_with_permissions(perms);
-
-        with_recorder!(
-            recorder,
-            crate::mcp::handle_tool(&client, "create_deployment", &serde_json::json!({}))
-        );
-
-        let out = prom.render();
-        assert!(
-            out.contains("mcp_k8s_tool_calls_total"),
-            "expected mcp_k8s_tool_calls_total counter\n{out}"
-        );
-        assert!(
-            out.contains("denied"),
-            "expected status=\"denied\" label\n{out}"
-        );
-        assert!(
-            out.contains("create_deployment"),
-            "expected tool=\"create_deployment\" label\n{out}"
-        );
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
-    async fn unknown_tool_emits_no_metric() {
-        let recorder = PrometheusBuilder::new().build_recorder();
-        let prom = recorder.handle();
-
-        let (client, _h) = mock_client_with_permissions(ActionPermissions::default());
-
-        with_recorder!(
-            recorder,
-            crate::mcp::handle_tool(&client, "not_a_real_tool", &serde_json::json!({}))
-        );
-
-        let out = prom.render();
-        assert!(
-            !out.contains("mcp_k8s_tool_calls_total"),
-            "unrecognised tool should not emit a metric\n{out}"
         );
     }
 }

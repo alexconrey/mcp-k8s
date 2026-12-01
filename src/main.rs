@@ -13,8 +13,6 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use clap::Parser;
 use futures::stream;
-use metrics::counter;
-use metrics_exporter_prometheus::PrometheusHandle;
 use subtle::ConstantTimeEq;
 use tracing::{Instrument, Span};
 use tracing_subscriber::layer::SubscriberExt;
@@ -112,7 +110,7 @@ struct Cli {
     disable_actions: Vec<String>,
 
     /// Bearer token for HTTP endpoint authentication.
-    /// When set, all requests (except /healthz, /metrics and the API docs)
+    /// When set, all requests (except /healthz and the API docs)
     /// must include an `Authorization: Bearer <token>` header. Prefer
     /// --auth-token-file or the AUTH_TOKEN variable: command-line arguments
     /// are visible to other users through `ps`.
@@ -334,25 +332,6 @@ async fn main() {
         );
     }
 
-    let prometheus_handle = metrics_exporter_prometheus::PrometheusBuilder::new()
-        .install_recorder()
-        .expect("Failed to install Prometheus recorder");
-    // Deprecated since v0.7.0 and removed in v0.8.0: the OpenTelemetry
-    // histogram mcp.server.operation.duration carries the same data.
-    metrics::describe_counter!(
-        "mcp_k8s_tool_calls_total",
-        "DEPRECATED (removed in v0.8.0; use the OpenTelemetry metric mcp.server.operation.duration). Tool calls by tool and status."
-    );
-    metrics::describe_histogram!(
-        "mcp_k8s_tool_call_duration_seconds",
-        metrics::Unit::Seconds,
-        "DEPRECATED (removed in v0.8.0; use the OpenTelemetry metric mcp.server.operation.duration). Tool call duration."
-    );
-    metrics::describe_counter!(
-        "mcp_requests_total",
-        "DEPRECATED (removed in v0.8.0; use the OpenTelemetry metric mcp.server.operation.duration). MCP requests by method."
-    );
-
     let policy = workload_policy(&cli);
     let namespaces: Vec<String> = cli
         .namespaces
@@ -477,13 +456,12 @@ async fn main() {
                     cert_path,
                     key_path,
                     http_options,
-                    prometheus_handle,
                     cache,
                 )
                 .await;
             }
             (None, None) => {
-                run_http(server, &cli.listen, http_options, prometheus_handle, cache).await;
+                run_http(server, &cli.listen, http_options, cache).await;
             }
             _ => {
                 eprintln!("Error: --tls-cert and --tls-key must both be provided for TLS");
@@ -674,10 +652,7 @@ async fn auth_middleware(
     if let Some(ref expected) = auth.token {
         let path = request.uri().path();
 
-        let skip = path == "/healthz"
-            || path == "/metrics"
-            || path.starts_with("/swagger-ui")
-            || path == "/openapi.json";
+        let skip = path == "/healthz" || path.starts_with("/swagger-ui") || path == "/openapi.json";
 
         if !skip {
             let authorized = request
@@ -744,7 +719,6 @@ struct HttpOptions {
 fn build_router(
     server: impl Into<Server>,
     options: HttpOptions,
-    prometheus_handle: PrometheusHandle,
     cache: ResponseCache,
 ) -> axum::Router {
     let state = Arc::new(server.into());
@@ -757,13 +731,11 @@ fn build_router(
         .route("/mcp", axum::routing::post(handle_mcp_http))
         .route("/mcp/sse", axum::routing::post(handle_mcp_sse))
         .route("/healthz", axum::routing::get(healthz))
-        .route("/metrics", axum::routing::get(metrics_handler))
         .merge(docs_router())
         .layer(axum::middleware::from_fn_with_state(
             auth_state,
             auth_middleware,
         ))
-        .layer(axum::Extension(prometheus_handle))
         .layer(axum::Extension(cache))
         .layer(axum::extract::DefaultBodyLimit::max(
             options.max_request_bytes,
@@ -786,14 +758,8 @@ fn build_router(
     }
 }
 
-async fn run_http(
-    server: Server,
-    listen: &str,
-    options: HttpOptions,
-    prometheus_handle: PrometheusHandle,
-    cache: ResponseCache,
-) {
-    let app = build_router(server, options, prometheus_handle, cache);
+async fn run_http(server: Server, listen: &str, options: HttpOptions, cache: ResponseCache) {
+    let app = build_router(server, options, cache);
 
     let listener = tokio::net::TcpListener::bind(listen)
         .await
@@ -816,10 +782,9 @@ async fn run_https(
     cert_path: &str,
     key_path: &str,
     options: HttpOptions,
-    prometheus_handle: PrometheusHandle,
     cache: ResponseCache,
 ) {
-    let app = build_router(server, options, prometheus_handle, cache);
+    let app = build_router(server, options, cache);
 
     let config = axum_server::tls_rustls::RustlsConfig::from_pem_file(cert_path, key_path)
         .await
@@ -903,10 +868,6 @@ fn http_reply(reply: Reply) -> Response {
 )]
 async fn healthz() -> &'static str {
     "ok"
-}
-
-async fn metrics_handler(axum::Extension(handle): axum::Extension<PrometheusHandle>) -> String {
-    handle.render()
 }
 
 // ---------------------------------------------------------------------------
@@ -1132,7 +1093,6 @@ async fn dispatch(server: &Server, request: JsonRpcRequest, ctx: &RequestContext
 
     let request_span = span.clone();
     async {
-        counter!("mcp_requests_total", "method" => request.method.clone()).increment(1);
         tracing::debug!("processing request");
 
         let rejected = matches!(route, Route::Rejected(_));
@@ -2308,6 +2268,45 @@ mod telemetry_tests {
         assert_eq!(response.error.as_ref().map(|e| e.code), Some(-32602));
     }
 
+    /// v0.8.0 removed the Prometheus metrics `mcp_k8s_tool_calls_total`,
+    /// `mcp_k8s_tool_call_duration_seconds` and `mcp_requests_total`, and
+    /// `/metrics` with them (`metrics_endpoint_is_gone`). The requests that
+    /// produced them (allowed and denied tool calls, other methods) export
+    /// the semconv histogram and no other metric.
+    #[tokio::test]
+    async fn removed_prometheus_metrics_are_gone() {
+        let h = harness();
+        // Creates are disabled, so create_deployment is denied.
+        let manager = manager(ActionPermissions::new(
+            true,
+            false,
+            false,
+            vec![],
+            true,
+            true,
+        ))
+        .await;
+        for req in [
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                   "params": {"name": "list_namespaces", "arguments": {}}}),
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                   "params": {"name": "create_deployment", "arguments": {}}}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}),
+        ] {
+            run(&h, &manager, request(req), &RequestContext::default()).await;
+        }
+
+        let exports = h.metrics.get_finished_metrics().unwrap();
+        let names: Vec<String> = exports
+            .last()
+            .into_iter()
+            .flat_map(|rm| rm.scope_metrics())
+            .flat_map(|sm| sm.metrics())
+            .map(|m| m.name().to_string())
+            .collect();
+        assert_eq!(names, [semconv::MCP_SERVER_OPERATION_DURATION]);
+    }
+
     // --- The HTTP router's protections, end to end through build_router ---
 
     #[test]
@@ -2329,13 +2328,9 @@ mod telemetry_tests {
 
     async fn router_with(options: HttpOptions) -> axum::Router {
         init_test_tracing();
-        let handle = metrics_exporter_prometheus::PrometheusBuilder::new()
-            .build_recorder()
-            .handle();
         build_router(
             manager(ActionPermissions::default()).await,
             options,
-            handle,
             ResponseCache::disabled(),
         )
     }
@@ -2466,6 +2461,22 @@ mod telemetry_tests {
         // A rejected tools/call isn't an unknown tool.
         assert_eq!(a[semconv::ERROR_TYPE], s("-32022"));
         assert!(!a.contains_key(semconv::MCP_PROTOCOL_VERSION));
+    }
+
+    /// `/metrics` served only the Prometheus metrics removed in v0.8.0.
+    #[tokio::test]
+    async fn metrics_endpoint_is_gone() {
+        let scrape = || {
+            axum::http::Request::get("/metrics")
+                .header(header::HOST, "mcp.internal:8080")
+                .body(axum::body::Body::empty())
+                .unwrap()
+        };
+        let router = router_with(options(None, false)).await;
+        assert_eq!(status(router, scrape()).await, StatusCode::NOT_FOUND);
+        // No longer exempt from the bearer token, like any other path.
+        let router = router_with(options(Some("s3cret"), false)).await;
+        assert_eq!(status(router, scrape()).await, StatusCode::UNAUTHORIZED);
     }
 }
 

@@ -525,9 +525,6 @@ async fn notifications_to_drop() {
 // --- Streamable HTTP ------------------------------------------------------
 
 async fn router(server: Server) -> axum::Router {
-    let handle = metrics_exporter_prometheus::PrometheusBuilder::new()
-        .build_recorder()
-        .handle();
     build_router(
         server,
         HttpOptions {
@@ -536,7 +533,6 @@ async fn router(server: Server) -> axum::Router {
             max_request_bytes: 64 * 1024,
             request_timeout: Duration::from_secs(30),
         },
-        handle,
         ResponseCache::disabled(),
     )
 }
