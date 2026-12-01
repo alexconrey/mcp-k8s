@@ -23,7 +23,7 @@ release workflow refuses a tag that doesn't match `Cargo.toml`,
   `mcp.server.operation.duration`, exported over OTLP, carries the same
   data. The library no longer depends on `metrics`, and the binary no longer
   on `metrics-exporter-prometheus`. The Helm chart and the Kustomize
-  manifests never scraped `/metrics`, so they're unchanged.
+  manifests never scraped `/metrics`, so they're unchanged. (#49)
   **Upgrading:**
   - Server operators: remove scrape jobs for `/metrics`, export over OTLP
     (`OTEL_EXPORTER_OTLP_ENDPOINT`, Helm `otel.*`) to a Collector or to
