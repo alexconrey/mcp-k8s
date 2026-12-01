@@ -43,7 +43,7 @@ release workflow refuses a tag that doesn't match `Cargo.toml`,
   - On stdio, a `server/discover` probe gets a discovery result, or `-32022`
     for a version the server doesn't speak.
 
-  See [Protocol Support](docs/src/protocol.md). (#47)
+  See [Protocol Support](docs/src/protocol.md). (#50)
 - **Library helpers for embedders serving both revisions**, without the
   `server` feature: `mcp::revision` (version constants, the `_meta` keys,
   `classify_request`, `RequestMeta`, `complete_result`/`MethodResult`,
@@ -56,26 +56,26 @@ release workflow refuses a tag that doesn't match `Cargo.toml`,
   `unsupported_protocol_version`, `resource_not_found`, ...),
   `error_response_with`, `ClientInfo::from_meta` and
   `resources::generic::get_object_json` with `GetObjectError` (whether a
-  lookup failed because the object doesn't exist). (#47)
+  lookup failed because the object doesn't exist). (#50)
 - The binary's dispatch takes MCP extensions: each is declared under
   `capabilities.extensions` and offered every request the core methods don't
   serve and every `resources/read` of a non-`k8s://` URI. None ships yet.
-  (#47)
+  (#50)
 
 ### Changed
 
 - **Library:** `JsonRpcError` has a `data` field (skipped when `None`), so
   code that builds it with a struct literal must set it; use
-  `JsonRpcError::new(code, message)`. (#47)
+  `JsonRpcError::new(code, message)`. (#50)
 - `notifications/cancelled` is accepted and ignored: no response on stdio
   (it used to get a `-32601` error with a `null` id), `202 Accepted` over
-  HTTP. (#47)
+  HTTP. (#50)
 - With `--cors-allowed-origins`, browser preflights may also send the
-  `Mcp-Method` and `Mcp-Name` headers. (#47)
+  `Mcp-Method` and `Mcp-Name` headers. (#50)
 - Telemetry names the 2026-07-28 methods `server/discover` and
   `subscriptions/listen` in span names and on the metric instead of
   `_OTHER`, and records `mcp.protocol.version` and the client name and
-  version from a 2026-07-28 request's `_meta`. (#47)
+  version from a 2026-07-28 request's `_meta`. (#50)
 
 - The container image and the pinned toolchain (`rust-toolchain.toml`) build
   with Rust 1.100 (was 1.99). The MSRV (`rust-version = "1.95"`) is unchanged.
