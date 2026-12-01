@@ -133,8 +133,11 @@ const MAX_NAME_LEN: usize = 128;
 /// (e.g. with [`tracing::Instrument::instrument`]) and, if it exports OTLP,
 /// sets its remote parent before entering it.
 pub fn server_span(method: &str, target: Option<&str>) -> Span {
-    let known = semconv::KNOWN_METHODS.contains(&method);
-    let name_method = if known { method } else { semconv::OTHER };
+    let name_method = if semconv::is_known_method(method) {
+        method
+    } else {
+        semconv::OTHER
+    };
     let target = target.filter(|t| !t.is_empty()).map(clip_name);
     let otel_name = match &target {
         Some(t) => format!("{name_method} {t}"),
@@ -223,7 +226,7 @@ pub fn record_rpc_status(span: &Span, code: i64) {
 /// Methods outside the well-known list are reported as `_OTHER` on the
 /// metric.
 pub fn finish_operation(method: &str, elapsed: Duration, error_type: Option<&str>) {
-    let method_attr = if semconv::KNOWN_METHODS.contains(&method) {
+    let method_attr = if semconv::is_known_method(method) {
         method
     } else {
         semconv::OTHER
@@ -257,8 +260,9 @@ pub fn finish_operation(method: &str, elapsed: Duration, error_type: Option<&str
     );
 }
 
-/// The client's self-description from `initialize`. Self-reported, so use it
-/// as a label, never as an identity.
+/// The client's self-description from `initialize` (2025-11-25) or a
+/// request's `_meta` (2026-07-28). Self-reported, so use it as a label, never
+/// as an identity.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClientInfo {
     /// `clientInfo.name`, cleaned and cut to 128 bytes.
@@ -281,6 +285,19 @@ impl ClientInfo {
                 .as_str()
                 .filter(|v| valid_protocol_version(v))
                 .map(str::to_string),
+        }
+    }
+
+    /// Read the client info from a 2026-07-28 request's `_meta`
+    /// (`io.modelcontextprotocol/clientInfo` and the protocol version).
+    pub fn from_meta(meta: &crate::mcp::revision::RequestMeta) -> Self {
+        let text = |s: &str| Some(clip_name(s)).filter(|s| !s.is_empty());
+        let info = meta.client_info.as_ref();
+        Self {
+            name: info.and_then(|i| text(&i.name)),
+            version: info.and_then(|i| text(&i.version)),
+            protocol_version: Some(meta.protocol_version.clone())
+                .filter(|v| valid_protocol_version(v)),
         }
     }
 

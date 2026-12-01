@@ -152,11 +152,67 @@ async fn get_resource_json(client: &K8sClient, args: &serde_json::Value) -> Resu
     let kind = args["kind"].as_str().ok_or("kind is required")?;
     let name = args["name"].as_str().ok_or("name is required")?;
     let namespace = args["namespace"].as_str();
+    get_object_json(client, api_version, kind, name, namespace)
+        .await
+        .map_err(|e| e.to_string())
+}
 
+/// Why [`get_object_json`] failed. `Display` gives the message
+/// `get_resource_json` returns.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum GetObjectError {
+    /// Refused before any object lookup: a namespace outside the allowlist,
+    /// or a namespaced kind without a namespace.
+    Refused(String),
+    /// The kind or the object doesn't exist.
+    NotFound(String),
+    /// Any other failure (API server, network).
+    Failed(String),
+}
+
+impl GetObjectError {
+    /// The message.
+    pub fn message(&self) -> &str {
+        match self {
+            Self::Refused(m) | Self::NotFound(m) | Self::Failed(m) => m,
+        }
+    }
+
+    fn from_kube(message: String, error: &kube::Error) -> Self {
+        match error {
+            kube::Error::Api(status) if status.is_not_found() => Self::NotFound(message),
+            kube::Error::Discovery(_) => Self::NotFound(message),
+            _ => Self::Failed(message),
+        }
+    }
+}
+
+impl std::fmt::Display for GetObjectError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message())
+    }
+}
+
+impl std::error::Error for GetObjectError {}
+
+/// Get one object as pretty-printed JSON, as the `get_resource_json` tool
+/// does: the namespace allowlist is checked first, API discovery resolves
+/// the kind, and Secret values are redacted unless secret decoding is
+/// enabled. `namespace` is `None` for cluster-scoped kinds.
+pub async fn get_object_json(
+    client: &K8sClient,
+    api_version: &str,
+    kind: &str,
+    name: &str,
+    namespace: Option<&str>,
+) -> Result<String, GetObjectError> {
     // Check namespace access if present
     if let Some(ns) = namespace {
         if !client.namespace_permitted(ns) {
-            return Err(format!("Namespace '{ns}' is not in the allowed list"));
+            return Err(GetObjectError::Refused(format!(
+                "Namespace '{ns}' is not in the allowed list"
+            )));
         }
     }
 
@@ -165,15 +221,20 @@ async fn get_resource_json(client: &K8sClient, args: &serde_json::Value) -> Resu
     let gvk = GroupVersionKind::gvk(group, version, kind);
     let (ar, caps) = discovery::pinned_kind(client.inner(), &gvk)
         .await
-        .map_err(|e| format!("Failed to discover resource {kind} ({api_version}): {e}"))?;
+        .map_err(|e| {
+            GetObjectError::from_kube(
+                format!("Failed to discover resource {kind} ({api_version}): {e}"),
+                &e,
+            )
+        })?;
 
     // Build the API handle based on scope
     let api: Api<DynamicObject> = match (caps.scope, namespace) {
         (Scope::Namespaced, Some(ns)) => Api::namespaced_with(client.inner().clone(), ns, &ar),
         (Scope::Namespaced, None) => {
-            return Err(format!(
+            return Err(GetObjectError::Refused(format!(
                 "Resource {kind} is namespaced but no namespace was provided"
-            ));
+            )));
         }
         (Scope::Cluster, _) => Api::all_with(client.inner().clone(), &ar),
     };
@@ -182,15 +243,16 @@ async fn get_resource_json(client: &K8sClient, args: &serde_json::Value) -> Resu
     let obj = api
         .get(name)
         .await
-        .map_err(|e| format!("Failed to get {kind}/{name}: {e}"))?;
+        .map_err(|e| GetObjectError::from_kube(format!("Failed to get {kind}/{name}: {e}"), &e))?;
 
-    let mut value = serde_json::to_value(&obj).map_err(|e| e.to_string())?;
+    let mut value =
+        serde_json::to_value(&obj).map_err(|e| GetObjectError::Failed(e.to_string()))?;
     if !client.permissions().secret_decode_enabled {
         // Base64 isn't protection: without --enable-secret-decode a Secret's
         // values never leave the server, whichever tool asks.
         crate::resources::secret::redact_secret_json(&mut value);
     }
-    serde_json::to_string_pretty(&value).map_err(|e| e.to_string())
+    serde_json::to_string_pretty(&value).map_err(|e| GetObjectError::Failed(e.to_string()))
 }
 
 #[cfg(test)]

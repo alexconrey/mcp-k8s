@@ -30,6 +30,9 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "net", "sync", "time"] }
 thiserror = "2"
 http = "1"
+# Decodes the Base64 form of the 2026-07-28 Streamable HTTP `Mcp-Name` header.
+# Already in the graph through kube-client and pem; adds no crate.
+base64 = "0.23"
 # approve_csr parses the PKCS#10 request to check the identity it asks for.
 # RustCrypto's x509-cert (pure Rust; der/spki/const-oid, no crypto) without its
 # `pem` feature: `pem` is already in the graph through kube-client.
