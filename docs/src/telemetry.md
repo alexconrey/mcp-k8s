@@ -63,7 +63,10 @@ One span of kind `SERVER` per MCP request, named `{mcp.method.name} {target}`:
 `tools/call apply_manifest`, `prompts/get diagnose-pod`, `tools/list`. The
 target appears only for tools and prompts the server has, and methods outside
 the conventions' list appear as `_OTHER`, so clients can't create unbounded
-span names. In console logs the span is called `mcp_request`.
+span names. The conventions' list predates protocol revision 2026-07-28, so
+its methods `server/discover` and `subscriptions/listen`, and the Skills
+extension's `skills/list`, `skills/get` and `resources/directory/read`, keep
+their names (`telemetry::semconv::ADDITIONAL_METHODS`). In console logs the span is called `mcp_request`.
 
 If the request carries W3C trace context in `params._meta.traceparent` /
 `tracestate` (how the MCP conventions propagate it), that is the span's
@@ -74,7 +77,7 @@ header's context becomes a span link instead.
 |---|---|---|
 | `mcp.method.name` | always | `tools/call` |
 | `jsonrpc.request.id` | requests (not notifications) | `7` |
-| `mcp.protocol.version` | HTTP: from the `MCP-Protocol-Version` header; `initialize`; stdio after `initialize` | `2025-11-25` |
+| `mcp.protocol.version` | 2026-07-28 requests: from `_meta`; otherwise HTTP: from the `MCP-Protocol-Version` header; `initialize`; stdio after `initialize` | `2026-07-28` |
 | `network.transport` | always | `tcp` (HTTP), `pipe` (stdio) |
 | `network.protocol.name` | HTTP | `http` |
 | `client.address`, `client.port` | HTTP: the TCP peer (a proxy, if there is one) | `10.0.0.7`, `51000` |
@@ -91,14 +94,14 @@ header's context becomes a span link instead.
 | `k8s.namespace.name`, `mcp_k8s.resource.kind`, `mcp_k8s.resource.name`, `mcp_k8s.resource.api_version` | `tools/call`, when the arguments name them | `prod`, `Deployment`, `web`, `apps/v1` |
 | `mcp_k8s.tool.argument_keys` | `tools/call` | `container,name,namespace` |
 | `mcp_k8s.tool.arguments` | `tools/call`, allowlisted values only | `{"container":"app","name":"web-1","namespace":"prod"}` |
-| `mcp_k8s.client.name`, `mcp_k8s.client.version` | `initialize`; every request on stdio | `claude-code`, `2.1.0` |
+| `mcp_k8s.client.name`, `mcp_k8s.client.version` | 2026-07-28 requests that send `io.modelcontextprotocol/clientInfo`; `initialize`; every later request on stdio | `claude-code`, `2.1.0` |
 | `mcp_k8s.request_id` | always, with or without OTLP | a UUID |
 | `trace_id` | when traces are exported | the W3C trace id, for joining console logs with traces |
 
-`mcp_k8s.client.*` is what the client says about itself in `initialize`:
-treat it as a label, never as an identity. mcp-k8s doesn't issue
-`Mcp-Session-Id`, so over HTTP the client info is on the `initialize` span
-only and `mcp.session.id` is never set. `mcp_k8s.actor` is reserved for the
+`mcp_k8s.client.*` is what the client says about itself, in `initialize` or
+in a 2026-07-28 request's `_meta`: treat it as a label, never as an identity.
+mcp-k8s doesn't issue `Mcp-Session-Id`, so over HTTP a 2025-11-25 client's
+info is on the `initialize` span only and `mcp.session.id` is never set. `mcp_k8s.actor` is reserved for the
 authenticated user once single sign-on exists.
 
 `error.type` values:

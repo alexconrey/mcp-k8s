@@ -1,11 +1,15 @@
 pub mod definitions;
+pub mod extension;
 pub mod handlers;
 pub mod protocol;
+pub mod revision;
+pub mod streamable_http;
 
 pub use definitions::tool_definitions;
 
 /// Guidance for MCP clients, sent as `instructions` in the `initialize`
-/// response. Library users can include it in their own instructions.
+/// result (2025-11-25) and the `server/discover` result (2026-07-28).
+/// Library users can include it in their own instructions.
 pub const SERVER_INSTRUCTIONS: &str = "Use the typed create_*/update_* tools (create_pod, create_job, \
 create_cronjob, create_deployment, create_statefulset, create_daemonset, create_service, create_ingress, \
 create_configmap, create_secret, ...) to change the cluster. They cover containers, init containers and \
@@ -18,10 +22,11 @@ has enabled it, is a raw server-side apply that skips the workload policy entire
 user explicitly asks for a raw manifest to be applied: show them the full manifest and get their \
 confirmation first. Never pick it on your own, and never use it to get around a rejection or a missing \
 typed tool field.";
+pub use extension::{Extension, ExtensionRequest, Extensions};
 pub use handlers::handle_tool;
 pub use protocol::{
-    error_response, method_not_found, success_response, JsonRpcError, JsonRpcRequest,
-    JsonRpcResponse,
+    error_response, error_response_with, method_not_found, success_response, JsonRpcError,
+    JsonRpcRequest, JsonRpcResponse,
 };
 
 #[cfg(test)]

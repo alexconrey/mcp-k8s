@@ -11,12 +11,13 @@ endpoint for in-cluster deployment.
 - **Typed workload tools that cover the pod template**: containers, init containers and native sidecars, env from secrets/configmaps/fields, probes, lifecycle hooks, resources, volumes, scheduling, security context, rollout strategies, Services and Ingresses (see [coverage](docs/src/tools/coverage.md)), so agents don't need `apply_manifest` for everyday work
 - **Workload guardrails on every typed write tool**: privileged containers, host namespaces, hostPath, host ports, extra capabilities, NodePort/LoadBalancer Services, ingress snippet annotations and RBAC escalation are rejected unless an operator opts in. The raw `apply_manifest` escape hatch is off by default; an operator can enable it for users who know what they're applying, and MCP clients ask the user before each call
 - **Two runtime modes**: stdio (for Claude Code) and HTTP (for in-cluster deployment)
+- **MCP protocol revisions 2026-07-28 and 2025-11-25, side by side**: stateless requests with per-request `_meta`, `server/discover`, caching hints and the Streamable HTTP header checks for 2026-07-28 clients, and the `initialize` handshake, unchanged, for 2025-11-25 clients ([Protocol support](#protocol-support))
 - **SSE transport**: `POST /mcp/sse` endpoint for Server-Sent Events streaming
 - **Multi-cluster support**: load multiple kubeconfig contexts and switch between clusters at runtime
 - **CRD discovery**: full CRUD lifecycle for any installed CRD via dynamic API discovery
 - **Watch/subscribe**: `watch_resource` tool observes resource changes over a time window
-- **MCP resources and prompts**: `resources/read` for direct `k8s://` URI access, built-in diagnostic prompts
-- **Agent Skills**: two bundled playbooks, `troubleshoot-workload` and `safe-rollout`, and a skills engine in the library for the MCP Skills extension (`skills/list`, `skills/get`, `skill://` reads, SHA-256 manifests), so embedders can serve them and their own ([Skills](#skills))
+- **MCP resources and prompts**: `resources/read` for direct `k8s://` URI access (templates in `resources/templates/list` on 2026-07-28), built-in diagnostic prompts
+- **Agent Skills**: two bundled playbooks, `troubleshoot-workload` and `safe-rollout`, served to 2026-07-28 clients with the MCP Skills extension (`skills/list`, `skills/get`, `skill://` reads, SHA-256 manifests), and a skills engine in the library so embedders can serve them and their own ([Skills](#skills))
 - **OpenTelemetry**: one SERVER span per MCP request, the `mcp.server.operation.duration` histogram and logs over OTLP (http/protobuf), named after the OpenTelemetry MCP conventions, with tool arguments redacted to an allowlist ([Telemetry](#telemetry))
 - **Bearer token auth, TLS and browser protections**: `--auth-token`/`--auth-token-file` for HTTP authentication, `--tls-cert`/`--tls-key` for HTTPS, a `Host` allowlist against DNS rebinding, and no CORS or cross-site writes unless allowlisted
 - **Action permission controls**: disable create/update/delete globally or per-resource via CLI flags and env vars
@@ -54,6 +55,30 @@ Or deploy with Helm:
 ```bash
 helm install mcp-k8s ./helm/mcp-k8s
 ```
+
+## Protocol support
+
+mcp-k8s serves MCP protocol revisions **2026-07-28** and **2025-11-25** on the
+same stdio process and the same `POST /mcp` endpoint, deciding per request:
+
+- A request whose `params._meta` carries
+  `io.modelcontextprotocol/protocolVersion` is a **2026-07-28** request,
+  served statelessly: `server/discover`, `resultType: "complete"` and the
+  server's identity (`_meta["io.modelcontextprotocol/serverInfo"]`) on every
+  result, `ttlMs`/`cacheScope` on `server/discover`, the lists and
+  `resources/read`, the `-32020`/`-32021`/`-32022` error codes, resource not
+  found as `-32602`, and on HTTP the `MCP-Protocol-Version`, `Mcp-Method` and
+  `Mcp-Name` header checks (`400` on a mismatch, `404` for an unknown method).
+  The [Skills](#skills) extension serves the bundled skills (`skills/list`,
+  `skills/get`, `skill://` reads, `resources/directory/read`). No
+  `Mcp-Session-Id`, no `ping`, `logging/setLevel` or resource subscriptions,
+  and no `subscriptions/listen` (the server emits no change notifications).
+- `initialize` and everything else is a **2025-11-25** request, served
+  exactly as before.
+
+A stdio client that speaks both should probe with `server/discover` first.
+See [Protocol Support](docs/src/protocol.md) for the method table, the
+caching hints and every error.
 
 ## Kubernetes version support
 
@@ -117,8 +142,9 @@ They're served with the MCP
 2026-07-28. The engine lives in the library (`mcp_k8s::skills`): a registry
 of the bundled skills and any an embedder adds, SHA-256 manifests, and
 handlers for `skills/list`, `skills/get`, `resources/read` of `skill://` URIs
-and `resources/directory/read`. The `mcp-k8s` server will serve them once it
-speaks protocol 2026-07-28 (#47). See [Skills](docs/src/skills.md).
+and `resources/directory/read`. The `mcp-k8s` server serves the bundled
+skills to clients on protocol 2026-07-28 (see [Protocol support](#protocol-support)).
+See [Skills](docs/src/skills.md).
 
 ## Security
 
@@ -222,7 +248,7 @@ OTEL_RESOURCE_ATTRIBUTES=k8s.cluster.name=prod mcp-k8s --http
   (`k8s.namespace.name`, `mcp_k8s.resource.kind`, `mcp_k8s.resource.name`,
   `mcp_k8s.resource.api_version`; `k8s.cluster.name` with `--contexts`), the
   argument keys and allowlisted values, `mcp_k8s.client.name`/`.version` from
-  `initialize`, and `mcp_k8s.request_id`. The parent comes from
+  `initialize` or a 2026-07-28 request's `_meta`, and `mcp_k8s.request_id`. The parent comes from
   `params._meta.traceparent`, else the HTTP `traceparent` header.
 - **Metric** `mcp.server.operation.duration`: only `mcp.method.name`,
   `gen_ai.tool.name`, `gen_ai.operation.name`, `mcp_k8s.action`,
@@ -372,9 +398,55 @@ use mcp_k8s::skills::{Skill, SkillRegistry};
 let mut skills = SkillRegistry::new();
 skills.add_bundled("safe-rollout")?;
 skills.add(Skill::from_files("deploy-app", [("SKILL.md", include_str!("skills/deploy-app/SKILL.md"))])?)?;
+// As an MCP extension (mcp::Extension): Extensions::new().with(skills)
+// declares it in server/discover and routes its requests. Or by hand:
 // server/discover: skills.declare_capability(&mut capabilities)
 // dispatch: if let Some(outcome) = skills.handle(method, &params) { ... }
 ```
+
+### Serving both protocol revisions in an embedding application
+
+An application that runs its own MCP server can serve 2026-07-28 next to
+2025-11-25 with the library's helpers (no `server` feature needed):
+
+```rust
+use mcp_k8s::mcp::revision::{self, CacheHint, DiscoverResult, Era, Implementation, ServerCapabilities};
+use mcp_k8s::mcp::{streamable_http, JsonRpcError};
+use serde_json::json;
+
+let server = Implementation::new("my-server", env!("CARGO_PKG_VERSION"));
+let caps = ServerCapabilities::new().with("tools", json!({}));
+
+// Pass the HTTP headers (None on stdio) to get the Streamable HTTP checks.
+let meta = match revision::classify_request(method, &params, Some(&headers)) {
+    // 2025-11-25: serve as before, `initialize` included.
+    Ok(Era::Legacy) => return serve_as_before(request),
+    // 2026-07-28: this request's client capabilities and info.
+    Ok(Era::Modern(meta)) => meta,
+    // Rejected before dispatch (400).
+    Err(rejection) => return send(rejection.status, rejection.error),
+};
+let result = match method {
+    "server/discover" => DiscoverResult::new(server, &caps)
+        .instructions(mcp_k8s::mcp::SERVER_INSTRUCTIONS)
+        .cache(CacheHint::public(300_000))
+        .to_json(),
+    // Adds resultType, serverInfo and the caching hints.
+    "tools/list" => revision::complete_result(json!({ "tools": tools }), &server, Some(CacheHint::public(300_000))),
+    _ => {
+        let error = JsonRpcError::method_not_found(method);
+        return send(streamable_http::status_for_error(error.code), error); // 404
+    }
+};
+```
+
+`mcp::revision` also has the `_meta` key constants and `RequestMeta`,
+`mcp::JsonRpcError` the MCP error codes and constructors
+(`unsupported_protocol_version`, `header_mismatch`,
+`missing_required_client_capability`, `resource_not_found`), and
+`mcp::extension` the `Extension` trait for MCP extensions, which declares an
+extension under `capabilities.extensions` and routes its requests. The
+[Protocol Support](docs/src/protocol.md) page lists them all.
 
 ### Telemetry in an embedding application
 
@@ -416,15 +488,18 @@ page have the full recipe; the binary's `src/otel.rs` is a working example.
 ## Testing
 
 ```bash
-cargo test                                      # 593 unit + 28 binary + 12 integration + 36 guardrail + 15 namespace-allowlist + 8 skills + 9 typed-tool tests
+cargo test                                      # 627 unit + 53 binary + 12 integration + 36 guardrail + 15 namespace-allowlist + 8 skills + 9 typed-tool tests
 cargo test --no-default-features                # the same, as library consumers build it
 cargo test --test k3s_integration -- --ignored  # 13 k3s tests (needs Docker)
 cargo test --test k3s_workloads -- --ignored --test-threads=1  # 3 k3s tests for the typed tools and guardrails
 ```
 
 The unit tests cover type extraction, serialization, tool definitions,
-permission filtering, the pod template builder, every guardrail rule and
-telemetry, including a canary test that runs every tool with marker values in
+permission filtering, the pod template builder, every guardrail rule, both MCP
+protocol revisions (built from the specification's example messages: the
+classification rules, the Streamable HTTP header checks, error codes, caching
+hints, the stdio `server/discover` probe and the unchanged 2025-11-25 path)
+and telemetry, including a canary test that runs every tool with marker values in
 all its string arguments and fails if one outside the allowlist reaches a span,
 metric or log. `tests/guardrails.rs` drives the tools against a mock API server
 to check that the typed tools reject policy violations before anything reaches

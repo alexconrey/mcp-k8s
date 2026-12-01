@@ -7,6 +7,7 @@
 - [Installation](./getting-started/installation.md)
 - [Configuration](./getting-started/configuration.md)
 - [Quick Start](./getting-started/quickstart.md)
+- [Protocol Support](./protocol.md)
 
 # Tools Reference
 

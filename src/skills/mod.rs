@@ -41,9 +41,11 @@
 //! ```
 //!
 //! The extension is defined for protocol revision 2026-07-28. A server
-//! declares it in `server/discover` ([`SkillRegistry::declare_capability`]),
-//! routes the methods to [`SkillRegistry::handle`], and maps a
-//! [`RequestError`] to a JSON-RPC error with [`RequestError::code`].
+//! serves it as an [`Extension`](crate::mcp::Extension) (`SkillRegistry`
+//! implements it; the `mcp-k8s` binary does this), or by hand: declare it in
+//! `server/discover` ([`SkillRegistry::declare_capability`]), route the
+//! methods to [`SkillRegistry::handle`], and map a [`RequestError`] to a
+//! JSON-RPC error with [`RequestError::code`].
 //!
 //! Every skill is validated when it's built: frontmatter `name` and
 //! `description`, the name equal to the directory name, safe relative file

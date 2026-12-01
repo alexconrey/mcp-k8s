@@ -83,6 +83,9 @@ impl OriginPolicy {
                     header::CONTENT_TYPE,
                     header::ACCEPT,
                     header::HeaderName::from_static("mcp-protocol-version"),
+                    // The 2026-07-28 request headers that mirror the body.
+                    header::HeaderName::from_static("mcp-method"),
+                    header::HeaderName::from_static("mcp-name"),
                     header::HeaderName::from_static("mcp-session-id"),
                     header::HeaderName::from_static("traceparent"),
                     header::HeaderName::from_static("tracestate"),
@@ -390,6 +393,33 @@ mod tests {
         assert!(resp
             .headers()
             .contains_key(header::ACCESS_CONTROL_ALLOW_METHODS));
+    }
+
+    #[tokio::test]
+    async fn preflight_allows_the_2026_request_headers() {
+        let p = OriginPolicy::new(&[], &["https://client.example".into()], false);
+        let req = axum::http::Request::builder()
+            .method(Method::OPTIONS)
+            .uri("/mcp")
+            .header(header::HOST, "mcp.internal:8080")
+            .header(header::ORIGIN, "https://client.example")
+            .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+            .header(
+                header::ACCESS_CONTROL_REQUEST_HEADERS,
+                "mcp-protocol-version,mcp-method,mcp-name",
+            )
+            .body(Body::empty())
+            .unwrap();
+        let resp = send(p, req).await;
+        let allowed = resp
+            .headers()
+            .get(header::ACCESS_CONTROL_ALLOW_HEADERS)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        for name in ["mcp-protocol-version", "mcp-method", "mcp-name"] {
+            assert!(allowed.contains(name), "{name} not in {allowed}");
+        }
     }
 
     #[tokio::test]

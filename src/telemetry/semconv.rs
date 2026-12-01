@@ -191,8 +191,9 @@ pub const TOOLS_CALL: &str = "tools/call";
 /// set, so a client can't create unbounded names.
 pub const OTHER: &str = "_OTHER";
 
-/// The well-known `mcp.method.name` values from the conventions. Others are
-/// reported as [`OTHER`] in span names and on the metric.
+/// The well-known `mcp.method.name` values from the conventions. Others
+/// (except [`ADDITIONAL_METHODS`]) are reported as [`OTHER`] in span names
+/// and on the metric.
 pub const KNOWN_METHODS: &[&str] = &[
     "completion/complete",
     "elicitation/create",
@@ -220,3 +221,23 @@ pub const KNOWN_METHODS: &[&str] = &[
     "tools/call",
     "tools/list",
 ];
+
+/// Methods [`KNOWN_METHODS`] doesn't list (it predates MCP protocol revision
+/// 2026-07-28): that revision's `server/discover` and `subscriptions/listen`,
+/// and the Skills extension's methods. The conventions allow custom
+/// `mcp.method.name` values, and this list is fixed, so span names and the
+/// metric use these names as they are.
+pub const ADDITIONAL_METHODS: &[&str] = &[
+    "server/discover",
+    "subscriptions/listen",
+    "skills/list",
+    "skills/get",
+    "resources/directory/read",
+];
+
+/// Whether span names and the metric may carry `method` as it is: a
+/// well-known method or one of [`ADDITIONAL_METHODS`]. Anything else is
+/// reported as [`OTHER`].
+pub fn is_known_method(method: &str) -> bool {
+    KNOWN_METHODS.contains(&method) || ADDITIONAL_METHODS.contains(&method)
+}

@@ -9,7 +9,7 @@ use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::sse::{Event, Sse};
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use clap::Parser;
 use futures::stream;
@@ -22,19 +22,33 @@ use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 use uuid::Uuid;
 
+use mcp_k8s::mcp::revision::{
+    self, CacheHint, DiscoverResult, Era, Implementation, MethodResult, Rejection, RequestMeta,
+    ServerCapabilities,
+};
 use mcp_k8s::mcp::{
-    error_response, method_not_found, success_response, JsonRpcError, JsonRpcRequest,
-    JsonRpcResponse,
+    error_response_with, method_not_found, streamable_http, success_response, ExtensionRequest,
+    Extensions, JsonRpcError, JsonRpcRequest, JsonRpcResponse,
 };
 use mcp_k8s::permissions::ActionPermissions;
 use mcp_k8s::policy::WorkloadPolicy;
+use mcp_k8s::resources::generic::GetObjectError;
+use mcp_k8s::skills::SkillRegistry;
 use mcp_k8s::telemetry::{self, semconv, ClientInfo, ToolCall, W3cTraceContext};
 use mcp_k8s::{ClusterManager, K8sClient, ResponseCache};
 
 mod otel;
 
-/// The MCP protocol version this server speaks.
-const PROTOCOL_VERSION: &str = "2025-11-25";
+/// The protocol version `initialize` answers with (2025-11-25 clients).
+/// 2026-07-28 requests carry their version in `_meta` instead.
+const PROTOCOL_VERSION: &str = revision::LEGACY_PROTOCOL_VERSION;
+/// Caching hints for results that change only when the server restarts with
+/// other settings (`server/discover` and the lists). They're the same for
+/// every caller of this server.
+const STATIC_CACHE: CacheHint = CacheHint::public(300_000);
+/// Caching hints for `resources/read`: live objects, stale at once, and never
+/// shared (they may hold Secret data).
+const LIVE_CACHE: CacheHint = CacheHint::private(0);
 /// The prompts `prompts/get` serves (span names use only these).
 const PROMPTS: &[&str] = &[
     "diagnose-pod",
@@ -394,6 +408,7 @@ async fn main() {
     } else {
         ResponseCache::disabled()
     };
+    let server = Server::new(cluster_manager, default_extensions());
 
     if cli.http {
         let auth_token =
@@ -436,7 +451,7 @@ async fn main() {
         match (&cli.tls_cert, &cli.tls_key) {
             (Some(cert_path), Some(key_path)) => {
                 run_https(
-                    cluster_manager,
+                    server,
                     &cli.listen,
                     cert_path,
                     key_path,
@@ -446,7 +461,7 @@ async fn main() {
                 .await;
             }
             (None, None) => {
-                run_http(cluster_manager, &cli.listen, http_options, cache).await;
+                run_http(server, &cli.listen, http_options, cache).await;
             }
             _ => {
                 eprintln!("Error: --tls-cert and --tls-key must both be provided for TLS");
@@ -462,7 +477,7 @@ async fn main() {
             on_signal.shutdown();
             std::process::exit(0);
         });
-        run_stdio(cluster_manager).await;
+        run_stdio(server).await;
     }
 
     pipeline.shutdown();
@@ -566,11 +581,12 @@ fn workload_policy(cli: &Cli) -> WorkloadPolicy {
     policy
 }
 
-async fn run_stdio(manager: ClusterManager) {
+async fn run_stdio(server: Server) {
     let stdin = std::io::stdin();
     let reader = stdin.lock();
-    // stdio is one client for the life of the process: a real session, so
-    // the client info from `initialize` is attached to every later request.
+    // A 2025-11-25 client's `initialize` opens a session for the life of the
+    // process: its client info is attached to its later requests. 2026-07-28
+    // requests carry their own `_meta` and never touch it.
     let mut session = RequestContext::default();
 
     for line in reader.lines() {
@@ -578,33 +594,45 @@ async fn run_stdio(manager: ClusterManager) {
             Ok(l) => l,
             Err(_) => break,
         };
-
-        if line.trim().is_empty() {
-            continue;
+        if let Some(output) = stdio_message(&server, &mut session, &line).await {
+            println!("{output}");
         }
-
-        let request: JsonRpcRequest = match serde_json::from_str(&line) {
-            Ok(r) => r,
-            Err(e) => {
-                let err = serde_json::json!({
-                    "jsonrpc": "2.0",
-                    "id": null,
-                    "error": { "code": -32700, "message": format!("Parse error: {e}") }
-                });
-                println!("{}", serde_json::to_string(&err).unwrap());
-                continue;
-            }
-        };
-
-        let initialize =
-            (request.method == "initialize").then(|| ClientInfo::from_initialize(&request.params));
-        let response = dispatch(&manager, request, &session).await;
-        if let Some(client) = initialize {
-            session.session_client = Some(client);
-            session.protocol_version = Some(PROTOCOL_VERSION.to_string());
-        }
-        println!("{}", serde_json::to_string(&response).unwrap());
     }
+}
+
+/// Handle one line of the stdio transport. Returns the line to write back,
+/// if any: notifications the server drops get none.
+async fn stdio_message(
+    server: &Server,
+    session: &mut RequestContext,
+    line: &str,
+) -> Option<String> {
+    if line.trim().is_empty() {
+        return None;
+    }
+
+    let request: JsonRpcRequest = match serde_json::from_str(line) {
+        Ok(r) => r,
+        Err(e) => {
+            let err = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": null,
+                "error": { "code": -32700, "message": format!("Parse error: {e}") }
+            });
+            return Some(serde_json::to_string(&err).unwrap());
+        }
+    };
+
+    let initialize =
+        (request.method == "initialize").then(|| ClientInfo::from_initialize(&request.params));
+    let response = dispatch(server, request, session).await.response?;
+    // Only the 2025-11-25 handshake succeeds: an `initialize` carrying
+    // 2026-07-28 `_meta` is method not found and leaves the session alone.
+    if let (Some(client), Some(_)) = (initialize, &response.result) {
+        session.session_client = Some(client);
+        session.protocol_version = Some(PROTOCOL_VERSION.to_string());
+    }
+    Some(serde_json::to_string(&response).unwrap())
 }
 
 // ---------------------------------------------------------------------------
@@ -689,11 +717,11 @@ struct HttpOptions {
 }
 
 fn build_router(
-    manager: ClusterManager,
+    server: impl Into<Server>,
     options: HttpOptions,
     cache: ResponseCache,
 ) -> axum::Router {
-    let state = Arc::new(manager);
+    let state = Arc::new(server.into());
     let auth_state = AuthState {
         token: options.auth_token,
     };
@@ -730,13 +758,8 @@ fn build_router(
     }
 }
 
-async fn run_http(
-    manager: ClusterManager,
-    listen: &str,
-    options: HttpOptions,
-    cache: ResponseCache,
-) {
-    let app = build_router(manager, options, cache);
+async fn run_http(server: Server, listen: &str, options: HttpOptions, cache: ResponseCache) {
+    let app = build_router(server, options, cache);
 
     let listener = tokio::net::TcpListener::bind(listen)
         .await
@@ -754,14 +777,14 @@ async fn run_http(
 }
 
 async fn run_https(
-    manager: ClusterManager,
+    server: Server,
     listen: &str,
     cert_path: &str,
     key_path: &str,
     options: HttpOptions,
     cache: ResponseCache,
 ) {
-    let app = build_router(manager, options, cache);
+    let app = build_router(server, options, cache);
 
     let config = axum_server::tls_rustls::RustlsConfig::from_pem_file(cert_path, key_path)
         .await
@@ -788,24 +811,49 @@ async fn run_https(
     post,
     path = "/mcp",
     tag = "mcp",
-    summary = "MCP JSON-RPC 2.0 endpoint",
-    description = "Handles MCP protocol methods: initialize, notifications/initialized, \
-                   tools/list, tools/call, resources/list, resources/read, prompts/list, \
-                   and prompts/get.",
+    summary = "MCP JSON-RPC 2.0 endpoint (Streamable HTTP)",
+    description = "Serves MCP protocol revisions 2026-07-28 and 2025-11-25. A request whose \
+                   `params._meta` carries `io.modelcontextprotocol/protocolVersion` is served \
+                   statelessly per 2026-07-28: server/discover, tools/list, tools/call, \
+                   resources/list, resources/templates/list, resources/read, prompts/list and \
+                   prompts/get. It must also send the MCP-Protocol-Version and Mcp-Method \
+                   headers, plus Mcp-Name for tools/call, resources/read and prompts/get. Any \
+                   other request is served per 2025-11-25: initialize, notifications/initialized, \
+                   ping, tools/list, tools/call, resources/list, resources/read, prompts/list and \
+                   prompts/get.",
     request_body(content = JsonRpcRequest, content_type = "application/json"),
     responses(
         (status = 200, description = "JSON-RPC response", body = JsonRpcResponse),
+        (status = 202, description = "2026-07-28 notification accepted (no body)"),
+        (status = 400, description = "2026-07-28 request rejected: a header that disagrees with \
+                                      the body, an unsupported protocol version or invalid `_meta`",
+         body = JsonRpcResponse),
+        (status = 404, description = "2026-07-28 request for a method this server doesn't serve",
+         body = JsonRpcResponse),
     )
 )]
 async fn handle_mcp_http(
-    State(manager): State<Arc<ClusterManager>>,
+    State(server): State<Arc<Server>>,
     peer: Option<axum::Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     Json(request): Json<JsonRpcRequest>,
-) -> impl IntoResponse {
+) -> Response {
     let ctx = RequestContext::http(peer.map(|e| e.0 .0), &headers);
-    let response = dispatch(&manager, request, &ctx).await;
-    ([(header::CONTENT_TYPE, "application/json")], Json(response)).into_response()
+    http_reply(dispatch(&server, request, &ctx).await)
+}
+
+/// A [`Reply`] as an HTTP response: the JSON-RPC response with its status,
+/// or `202 Accepted` with no body for a dropped notification.
+fn http_reply(reply: Reply) -> Response {
+    match reply.response {
+        Some(response) => (
+            reply.status,
+            [(header::CONTENT_TYPE, "application/json")],
+            Json(response),
+        )
+            .into_response(),
+        None => StatusCode::ACCEPTED.into_response(),
+    }
 }
 
 #[utoipa::path(
@@ -827,23 +875,34 @@ async fn healthz() -> &'static str {
 // ---------------------------------------------------------------------------
 
 async fn handle_mcp_sse(
-    State(manager): State<Arc<ClusterManager>>,
+    State(server): State<Arc<Server>>,
     peer: Option<axum::Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     Json(request): Json<JsonRpcRequest>,
-) -> Sse<impl futures::Stream<Item = Result<Event, std::convert::Infallible>>> {
+) -> Response {
     let ctx = RequestContext::http(peer.map(|e| e.0 .0), &headers);
-    let response = dispatch(&manager, request, &ctx).await;
-    let json = serde_json::to_string(&response).unwrap_or_default();
+    let reply = dispatch(&server, request, &ctx).await;
+    // Rejections, method not found and dropped notifications get the same
+    // plain response as on /mcp.
+    let Some(response) = reply
+        .response
+        .as_ref()
+        .filter(|_| reply.status == StatusCode::OK)
+    else {
+        return http_reply(reply);
+    };
+    let json = serde_json::to_string(response).unwrap_or_default();
 
     let events = vec![
-        Ok(Event::default().data(json).event("message")),
+        Ok::<_, std::convert::Infallible>(Event::default().data(json).event("message")),
         Ok(Event::default().data("").event("done")),
     ];
 
-    Sse::new(stream::iter(events)).keep_alive(
-        axum::response::sse::KeepAlive::new().interval(std::time::Duration::from_secs(15)),
-    )
+    Sse::new(stream::iter(events))
+        .keep_alive(
+            axum::response::sse::KeepAlive::new().interval(std::time::Duration::from_secs(15)),
+        )
+        .into_response()
 }
 
 // ---------------------------------------------------------------------------
@@ -871,6 +930,9 @@ struct RequestContext {
     /// The client from `initialize`. Only stdio has a session to keep it in;
     /// mcp-k8s doesn't issue `Mcp-Session-Id` over HTTP.
     session_client: Option<ClientInfo>,
+    /// The HTTP request headers, checked against 2026-07-28 request bodies.
+    /// `None` on stdio.
+    http_headers: Option<HeaderMap>,
 }
 
 impl RequestContext {
@@ -885,15 +947,121 @@ impl RequestContext {
                 .filter(|v| telemetry::valid_protocol_version(v))
                 .map(str::to_string),
             session_client: None,
+            http_headers: Some(headers.clone()),
+        }
+    }
+
+    /// Whether the `MCP-Protocol-Version` header names a 2026-07-28 revision.
+    fn header_names_modern_version(&self) -> bool {
+        self.http_headers
+            .as_ref()
+            .and_then(|h| h.get(streamable_http::MCP_PROTOCOL_VERSION_HEADER))
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| revision::is_modern_version(v.trim()))
+    }
+}
+
+/// The MCP extensions the binary serves: the Skills extension with the
+/// bundled skills.
+fn default_extensions() -> Extensions {
+    Extensions::new().with(SkillRegistry::bundled())
+}
+
+/// What the binary serves: the clusters, the MCP extensions, and the
+/// capabilities they add up to.
+struct Server {
+    manager: ClusterManager,
+    /// 2026-07-28 only: offered every request the core methods don't serve
+    /// and every `resources/read` of a URI that isn't `k8s://`, and they add
+    /// resources to `resources/list`.
+    extensions: Extensions,
+    /// The core capabilities, as `initialize` (2025-11-25) has always
+    /// declared them.
+    capabilities: ServerCapabilities,
+    /// The core capabilities plus the extensions, for `server/discover`.
+    discover_capabilities: ServerCapabilities,
+}
+
+impl Server {
+    fn new(manager: ClusterManager, extensions: Extensions) -> Self {
+        let capabilities = ServerCapabilities::new()
+            .with("tools", serde_json::json!({}))
+            .with("resources", serde_json::json!({}))
+            .with("prompts", serde_json::json!({}));
+        let discover_capabilities = extensions.declare(capabilities.clone());
+        Self {
+            manager,
+            extensions,
+            capabilities,
+            discover_capabilities,
         }
     }
 }
 
-async fn dispatch(
-    manager: &ClusterManager,
-    request: JsonRpcRequest,
-    ctx: &RequestContext,
-) -> JsonRpcResponse {
+impl From<ClusterManager> for Server {
+    /// The server `main` builds: [`default_extensions`].
+    fn from(manager: ClusterManager) -> Self {
+        Self::new(manager, default_extensions())
+    }
+}
+
+/// This server's identity (`serverInfo`).
+fn server_info() -> Implementation {
+    Implementation::new("mcp-k8s", env!("CARGO_PKG_VERSION"))
+}
+
+/// What a transport sends back for one message.
+struct Reply {
+    /// `None` for a notification the server dropped: stdio writes nothing and
+    /// HTTP answers `202 Accepted`.
+    response: Option<JsonRpcResponse>,
+    /// The HTTP status. Always `200` for 2025-11-25 requests.
+    status: StatusCode,
+}
+
+impl Reply {
+    fn ok(response: JsonRpcResponse) -> Self {
+        Self {
+            response: Some(response),
+            status: StatusCode::OK,
+        }
+    }
+}
+
+/// How a message is served.
+enum Route {
+    /// A notification the server accepts and drops: a 2026-07-28 one (none
+    /// needs handling), or `notifications/cancelled` (requests run to
+    /// completion one at a time on stdio, and HTTP cancels by closing the
+    /// stream). Other notifications are 2025-11-25 traffic, served as before.
+    Drop,
+    /// Rejected before dispatch (2026-07-28 checks).
+    Rejected(Rejection),
+    /// 2025-11-25: the `initialize` handshake and everything before
+    /// 2026-07-28.
+    Legacy,
+    /// 2026-07-28, described by the request's own `_meta`.
+    Modern(RequestMeta),
+}
+
+fn route(request: &JsonRpcRequest, ctx: &RequestContext) -> Route {
+    if request.id.is_none() {
+        let modern =
+            revision::has_modern_envelope(&request.params) || ctx.header_names_modern_version();
+        return if modern || request.method == "notifications/cancelled" {
+            Route::Drop
+        } else {
+            Route::Legacy
+        };
+    }
+    match revision::classify_request(&request.method, &request.params, ctx.http_headers.as_ref()) {
+        Ok(Era::Legacy) => Route::Legacy,
+        Ok(Era::Modern(meta)) => Route::Modern(meta),
+        Err(rejection) => Route::Rejected(rejection),
+    }
+}
+
+async fn dispatch(server: &Server, request: JsonRpcRequest, ctx: &RequestContext) -> Reply {
     let started = Instant::now();
     let method = request.method.as_str();
     // Span names may only contain names we serve: a client-supplied tool or
@@ -912,7 +1080,8 @@ async fn dispatch(
         semconv::MCP_K8S_REQUEST_ID,
         Uuid::new_v4().to_string().as_str(),
     );
-    record_request(&span, manager, &request, ctx).await;
+    let route = route(&request, ctx);
+    record_request(&span, &server.manager, &request, ctx, &route).await;
     // The remote parent must be set before the span is first entered, and
     // reading the trace id starts the span, so this order matters.
     otel::set_remote_parent(
@@ -926,28 +1095,36 @@ async fn dispatch(
     async {
         tracing::debug!("processing request");
 
-        let (response, tool_call_reported) = match method {
-            "initialize" => (handle_initialize(&request, &request_span), false),
-            "notifications/initialized" => {
-                (success_response(&request, serde_json::json!({})), false)
-            }
-            "ping" => (success_response(&request, serde_json::json!({})), false),
-            "tools/list" => (handle_tools_list(manager, &request).await, false),
-            "tools/call" => handle_tool_call(manager, &request).await,
-            "resources/list" => (handle_resources_list(&request), false),
-            "resources/read" => (handle_resources_read(manager, &request).await, false),
-            "prompts/list" => (handle_prompts_list(&request), false),
-            "prompts/get" => (handle_prompts_get(&request), false),
-            _ => (method_not_found(&request), false),
+        let rejected = matches!(route, Route::Rejected(_));
+        let (reply, tool_call_reported) = match route {
+            Route::Drop => (
+                Reply {
+                    response: None,
+                    status: StatusCode::ACCEPTED,
+                },
+                false,
+            ),
+            Route::Rejected(rejection) => (
+                Reply {
+                    response: Some(error_response_with(&request, rejection.error)),
+                    status: rejection.status,
+                },
+                false,
+            ),
+            Route::Legacy => serve_legacy(server, &request, &request_span).await,
+            Route::Modern(meta) => serve_modern(server, &request, &meta).await,
         };
 
-        if let Some(error) = &response.error {
+        let error = reply.response.as_ref().and_then(|r| r.error.as_ref());
+        if let Some(error) = error {
             telemetry::record_rpc_status(&request_span, i64::from(error.code));
         }
         // A ToolCall already emitted this request's metric and log events.
         if !tool_call_reported {
-            let error_type = response.error.as_ref().map(|e| {
-                if method == "tools/call" {
+            let error_type = error.map(|e| {
+                // A tools/call that got past the checks fails only for an
+                // unknown tool; tool errors are results.
+                if method == "tools/call" && !rejected {
                     semconv::error_type::UNKNOWN_TOOL.to_string()
                 } else {
                     e.code.to_string()
@@ -955,10 +1132,116 @@ async fn dispatch(
             });
             telemetry::finish_operation(method, started.elapsed(), error_type.as_deref());
         }
-        response
+        reply
     }
     .instrument(span)
     .await
+}
+
+/// Serve a 2025-11-25 request, exactly as before 2026-07-28 support (no
+/// extensions). Returns the reply and whether a [`ToolCall`] reported the
+/// request.
+async fn serve_legacy(server: &Server, request: &JsonRpcRequest, span: &Span) -> (Reply, bool) {
+    let params = &request.params;
+    let (response, tool_call_reported) = match request.method.as_str() {
+        "initialize" => (handle_initialize(server, request, span), false),
+        "notifications/initialized" => (success_response(request, serde_json::json!({})), false),
+        "ping" => (success_response(request, serde_json::json!({})), false),
+        "tools/list" => (
+            legacy_response(request, tools_list(&server.manager).await),
+            false,
+        ),
+        "tools/call" => {
+            let (outcome, reported) = tools_call(&server.manager, params).await;
+            (legacy_response(request, outcome), reported)
+        }
+        "resources/list" => (success_response(request, legacy_resources_list()), false),
+        "resources/read" => (
+            legacy_response(request, resources_read(server, params, None).await),
+            false,
+        ),
+        "prompts/list" => (success_response(request, prompts_list().result), false),
+        "prompts/get" => (legacy_response(request, prompts_get(params)), false),
+        // Extensions are 2026-07-28 only.
+        _ => (method_not_found(request), false),
+    };
+    (Reply::ok(response), tool_call_reported)
+}
+
+/// Serve a 2026-07-28 request: no session, `resultType` and `serverInfo` on
+/// every result, caching hints on cacheable ones, no `-32000` codes, and the
+/// HTTP status the revision gives each outcome. `initialize`, `ping`,
+/// `logging/setLevel` and `resources/(un)subscribe` don't exist here:
+/// they're method not found (`404`) like any unknown method.
+async fn serve_modern(
+    server: &Server,
+    request: &JsonRpcRequest,
+    meta: &RequestMeta,
+) -> (Reply, bool) {
+    let params = &request.params;
+    let method = request.method.as_str();
+    let (outcome, tool_call_reported) = match method {
+        "server/discover" => (
+            Ok(MethodResult::cacheable(
+                discover_result(server),
+                STATIC_CACHE,
+            )),
+            false,
+        ),
+        "tools/list" => (
+            tools_list(&server.manager).await.map_err(Failure::modern),
+            false,
+        ),
+        "tools/call" => {
+            let (outcome, reported) = tools_call(&server.manager, params).await;
+            (outcome.map_err(Failure::modern), reported)
+        }
+        // The k8s:// URIs are templates, not resources (resources/templates/list
+        // has them): the extensions' resources (SKILL.md files) are the list.
+        "resources/list" => (
+            Ok(MethodResult::cacheable(
+                serde_json::json!({ "resources": server.extensions.resources() }),
+                STATIC_CACHE,
+            )),
+            false,
+        ),
+        "resources/templates/list" => (
+            Ok(MethodResult::cacheable(resource_templates(), STATIC_CACHE)),
+            false,
+        ),
+        "resources/read" => (
+            resources_read(server, params, Some(meta))
+                .await
+                .map_err(Failure::modern),
+            false,
+        ),
+        "prompts/list" => (Ok(prompts_list()), false),
+        "prompts/get" => (prompts_get(params).map_err(Failure::modern), false),
+        method => {
+            let offered = ExtensionRequest::new(method, params, Some(meta));
+            match server.extensions.handle(offered).await {
+                Some(outcome) => (outcome, false),
+                None => (Err(JsonRpcError::method_not_found(method)), false),
+            }
+        }
+    };
+    let reply = match outcome {
+        Ok(mut result) => {
+            // Every cacheable result carries hints, whoever produced it.
+            if revision::is_cacheable_method(method) && result.cache.is_none() {
+                result.cache = Some(CacheHint::default());
+            }
+            Reply::ok(success_response(
+                request,
+                result.into_complete(&server_info()),
+            ))
+        }
+        Err(error) => Reply {
+            status: streamable_http::status_for_error(error.code),
+            response: Some(error_response_with(request, error)),
+        },
+    };
+    (reply, tool_call_reported)
 }
 
 /// Record what the transport and the message say about a request.
@@ -967,6 +1250,7 @@ async fn record_request(
     manager: &ClusterManager,
     request: &JsonRpcRequest,
     ctx: &RequestContext,
+    route: &Route,
 ) {
     let id = match &request.id {
         Some(serde_json::Value::Number(n)) => Some(n.to_string()),
@@ -989,14 +1273,23 @@ async fn record_request(
         span.record(semconv::CLIENT_ADDRESS, peer.ip().to_string().as_str());
         span.record(semconv::CLIENT_PORT, i64::from(peer.port()));
     }
-    // initialize records the version it negotiates itself.
-    if request.method != "initialize" {
-        if let Some(version) = &ctx.protocol_version {
+    if let Route::Modern(meta) = route {
+        // Each 2026-07-28 request describes itself.
+        let client = ClientInfo::from_meta(meta);
+        if let Some(version) = &client.protocol_version {
             span.record(semconv::MCP_PROTOCOL_VERSION, version.as_str());
         }
-    }
-    if let Some(client) = &ctx.session_client {
         client.record(span);
+    } else {
+        // initialize records the version it negotiates itself.
+        if request.method != "initialize" {
+            if let Some(version) = &ctx.protocol_version {
+                span.record(semconv::MCP_PROTOCOL_VERSION, version.as_str());
+            }
+        }
+        if let Some(client) = &ctx.session_client {
+            client.record(span);
+        }
     }
     if matches!(request.method.as_str(), "tools/call" | "resources/read") {
         // A context name only means something with --contexts. Without it the
@@ -1026,7 +1319,82 @@ fn clip(s: &str, max: usize) -> String {
     out
 }
 
-fn handle_initialize(request: &JsonRpcRequest, span: &Span) -> JsonRpcResponse {
+// ---------------------------------------------------------------------------
+// Method handlers, shared by both revisions
+// ---------------------------------------------------------------------------
+
+/// Why a handler failed, reported per revision.
+enum Failure {
+    /// No active cluster.
+    NoCluster,
+    /// A `resources/read` that couldn't be served.
+    Read { uri: String, error: ReadFailure },
+    /// An error both revisions report alike (unknown tool or prompt).
+    Rpc(JsonRpcError),
+}
+
+/// Why reading a URI failed.
+enum ReadFailure {
+    /// Not a `k8s://` URI (and no extension serves it).
+    NotOurs(String),
+    /// A `k8s://` URI that names no resource type this server reads.
+    BadUri(String),
+    /// The object lookup failed.
+    Object(GetObjectError),
+}
+
+impl ReadFailure {
+    fn message(&self) -> &str {
+        match self {
+            Self::NotOurs(m) | Self::BadUri(m) => m,
+            Self::Object(e) => e.message(),
+        }
+    }
+}
+
+impl Failure {
+    /// The 2025-11-25 error, as the server has always reported it.
+    fn legacy(self) -> JsonRpcError {
+        match self {
+            Self::NoCluster => JsonRpcError::new(-32000, "no active cluster configured"),
+            Self::Read { error, .. } => JsonRpcError::new(-32000, error.message()),
+            Self::Rpc(error) => error,
+        }
+    }
+
+    /// The 2026-07-28 error. That revision leaves `-32000` to `-32019` to
+    /// legacy use, and a resource that can't be served is `-32602` with its
+    /// URI.
+    fn modern(self) -> JsonRpcError {
+        match self {
+            Self::NoCluster => JsonRpcError::internal_error("no active cluster configured"),
+            Self::Read { uri, error } => match error {
+                ReadFailure::NotOurs(_) | ReadFailure::Object(GetObjectError::NotFound(_)) => {
+                    JsonRpcError::resource_not_found(&uri)
+                }
+                ReadFailure::Object(GetObjectError::Failed(message)) => {
+                    JsonRpcError::internal_error(message)
+                }
+                other => JsonRpcError::invalid_params(other.message())
+                    .with_data(serde_json::json!({ "uri": uri })),
+            },
+            Self::Rpc(error) => error,
+        }
+    }
+}
+
+/// A 2025-11-25 response for a handler outcome.
+fn legacy_response(
+    request: &JsonRpcRequest,
+    outcome: Result<MethodResult, Failure>,
+) -> JsonRpcResponse {
+    match outcome {
+        Ok(result) => success_response(request, result.result),
+        Err(failure) => error_response_with(request, failure.legacy()),
+    }
+}
+
+fn handle_initialize(server: &Server, request: &JsonRpcRequest, span: &Span) -> JsonRpcResponse {
     // Self-reported by the client: a label for telemetry, never an identity.
     let client = ClientInfo::from_initialize(&request.params);
     client.record(span);
@@ -1045,29 +1413,36 @@ fn handle_initialize(request: &JsonRpcRequest, span: &Span) -> JsonRpcResponse {
         request,
         serde_json::json!({
             "protocolVersion": PROTOCOL_VERSION,
-            "capabilities": { "tools": {}, "resources": {}, "prompts": {} },
-            "serverInfo": { "name": "mcp-k8s", "version": env!("CARGO_PKG_VERSION") },
+            "capabilities": server.capabilities.to_initialize_json(),
+            "serverInfo": server_info(),
             "instructions": mcp_k8s::mcp::SERVER_INSTRUCTIONS
         }),
     )
 }
 
-async fn handle_tools_list(manager: &ClusterManager, request: &JsonRpcRequest) -> JsonRpcResponse {
-    let client = match manager.active_client().await {
-        Some(c) => c,
-        None => return error_response(request, -32000, "no active cluster configured"),
-    };
-    let tools = mcp_k8s::mcp::tool_definitions(client.permissions());
-    success_response(request, serde_json::json!({ "tools": tools }))
+/// The `server/discover` result (2026-07-28).
+fn discover_result(server: &Server) -> serde_json::Value {
+    DiscoverResult::new(server_info(), &server.discover_capabilities)
+        .instructions(mcp_k8s::mcp::SERVER_INSTRUCTIONS)
+        .cache(STATIC_CACHE)
+        .to_json()
 }
 
-/// Run a `tools/call`. Returns the response and whether a [`ToolCall`]
+async fn tools_list(manager: &ClusterManager) -> Result<MethodResult, Failure> {
+    let client = manager.active_client().await.ok_or(Failure::NoCluster)?;
+    let tools = mcp_k8s::mcp::tool_definitions(client.permissions());
+    Ok(MethodResult::cacheable(
+        serde_json::json!({ "tools": tools }),
+        STATIC_CACHE,
+    ))
+}
+
+/// Run a `tools/call`. Returns the outcome and whether a [`ToolCall`]
 /// reported the request (its metric and log events).
-async fn handle_tool_call(
+async fn tools_call(
     manager: &ClusterManager,
-    request: &JsonRpcRequest,
-) -> (JsonRpcResponse, bool) {
-    let params = &request.params;
+    params: &serde_json::Value,
+) -> (Result<MethodResult, Failure>, bool) {
     let tool_name = params["name"].as_str().unwrap_or("");
     let args = &params["arguments"];
 
@@ -1114,77 +1489,118 @@ async fn handle_tool_call(
     // MCP: a tool that ran and failed (including a refusal) is a successful
     // JSON-RPC response with `isError: true`, so the model sees the message.
     // An unknown tool is a protocol error: invalid params (-32602).
-    let response = match result {
-        Some(Ok(text)) => success_response(
-            request,
-            serde_json::json!({
-                "content": [{ "type": "text", "text": text }]
-            }),
-        ),
-        Some(Err(e)) => success_response(
-            request,
-            serde_json::json!({
-                "content": [{ "type": "text", "text": e }],
-                "isError": true
-            }),
-        ),
-        None => error_response(request, -32602, &format!("Unknown tool: {tool_name}")),
+    let outcome = match result {
+        Some(Ok(text)) => Ok(MethodResult::new(serde_json::json!({
+            "content": [{ "type": "text", "text": text }]
+        }))),
+        Some(Err(e)) => Ok(MethodResult::new(serde_json::json!({
+            "content": [{ "type": "text", "text": e }],
+            "isError": true
+        }))),
+        None => Err(Failure::Rpc(JsonRpcError::invalid_params(format!(
+            "Unknown tool: {tool_name}"
+        )))),
     };
-    (response, reported)
+    (outcome, reported)
 }
 
 // ---------------------------------------------------------------------------
-// MCP resources/list and resources/read
+// MCP resources
 // ---------------------------------------------------------------------------
 
-fn handle_resources_list(request: &JsonRpcRequest) -> JsonRpcResponse {
-    let resources = serde_json::json!({
-        "resources": [
-            {"uri": "k8s://{namespace}/pods/{name}", "name": "Kubernetes Pod", "mimeType": "application/json"},
-            {"uri": "k8s://{namespace}/deployments/{name}", "name": "Kubernetes Deployment", "mimeType": "application/json"},
-            {"uri": "k8s://{namespace}/services/{name}", "name": "Kubernetes Service", "mimeType": "application/json"},
-            {"uri": "k8s://{namespace}/configmaps/{name}", "name": "Kubernetes ConfigMap", "mimeType": "application/json"},
-            {"uri": "k8s://{namespace}/secrets/{name}", "name": "Kubernetes Secret", "mimeType": "application/json"},
-            {"uri": "k8s://{namespace}/statefulsets/{name}", "name": "Kubernetes StatefulSet", "mimeType": "application/json"},
-            {"uri": "k8s://{namespace}/daemonsets/{name}", "name": "Kubernetes DaemonSet", "mimeType": "application/json"},
-            {"uri": "k8s://{namespace}/jobs/{name}", "name": "Kubernetes Job", "mimeType": "application/json"},
-            {"uri": "k8s://{namespace}/cronjobs/{name}", "name": "Kubernetes CronJob", "mimeType": "application/json"},
-            {"uri": "k8s://{namespace}/ingresses/{name}", "name": "Kubernetes Ingress", "mimeType": "application/json"},
-            {"uri": "k8s://cluster/nodes/{name}", "name": "Kubernetes Node", "mimeType": "application/json"},
-            {"uri": "k8s://cluster/namespaces/{name}", "name": "Kubernetes Namespace", "mimeType": "application/json"}
-        ]
-    });
-    success_response(request, resources)
+/// The `k8s://` URI templates `resources/read` serves, with their names.
+const RESOURCE_TEMPLATES: &[(&str, &str)] = &[
+    ("k8s://{namespace}/pods/{name}", "Kubernetes Pod"),
+    (
+        "k8s://{namespace}/deployments/{name}",
+        "Kubernetes Deployment",
+    ),
+    ("k8s://{namespace}/services/{name}", "Kubernetes Service"),
+    (
+        "k8s://{namespace}/configmaps/{name}",
+        "Kubernetes ConfigMap",
+    ),
+    ("k8s://{namespace}/secrets/{name}", "Kubernetes Secret"),
+    (
+        "k8s://{namespace}/statefulsets/{name}",
+        "Kubernetes StatefulSet",
+    ),
+    (
+        "k8s://{namespace}/daemonsets/{name}",
+        "Kubernetes DaemonSet",
+    ),
+    ("k8s://{namespace}/jobs/{name}", "Kubernetes Job"),
+    ("k8s://{namespace}/cronjobs/{name}", "Kubernetes CronJob"),
+    ("k8s://{namespace}/ingresses/{name}", "Kubernetes Ingress"),
+    ("k8s://cluster/nodes/{name}", "Kubernetes Node"),
+    ("k8s://cluster/namespaces/{name}", "Kubernetes Namespace"),
+];
+
+/// The 2025-11-25 `resources/list`: the URI templates, listed as resources
+/// as they always were.
+fn legacy_resources_list() -> serde_json::Value {
+    let resources: Vec<serde_json::Value> = RESOURCE_TEMPLATES
+        .iter()
+        .map(|(uri, name)| serde_json::json!({"uri": uri, "name": name, "mimeType": "application/json"}))
+        .collect();
+    serde_json::json!({ "resources": resources })
 }
 
-async fn handle_resources_read(
-    manager: &ClusterManager,
-    request: &JsonRpcRequest,
-) -> JsonRpcResponse {
-    let client = match manager.active_client().await {
-        Some(c) => c,
-        None => return error_response(request, -32000, "no active cluster configured"),
-    };
-    let uri = request.params["uri"].as_str().unwrap_or("");
-    let result = read_k8s_resource(&client, uri).await;
-    match result {
-        Ok(content) => success_response(
-            request,
-            serde_json::json!({
-                "contents": [{"uri": uri, "mimeType": "application/json", "text": content}]
-            }),
-        ),
-        Err(e) => error_response(request, -32000, &e),
+/// The 2026-07-28 `resources/templates/list` result.
+fn resource_templates() -> serde_json::Value {
+    let templates: Vec<serde_json::Value> = RESOURCE_TEMPLATES
+        .iter()
+        .map(|(uri, name)| {
+            serde_json::json!({"uriTemplate": uri, "name": name, "mimeType": "application/json"})
+        })
+        .collect();
+    serde_json::json!({ "resourceTemplates": templates })
+}
+
+/// `resources/read`: `k8s://` URIs here; on 2026-07-28 (`meta` given) any
+/// other URI is offered to the extensions first.
+async fn resources_read(
+    server: &Server,
+    params: &serde_json::Value,
+    meta: Option<&RequestMeta>,
+) -> Result<MethodResult, Failure> {
+    let uri = params["uri"].as_str().unwrap_or("");
+    if let (Some(meta), false) = (meta, uri.starts_with("k8s://")) {
+        let offered = ExtensionRequest::new("resources/read", params, Some(meta));
+        if let Some(outcome) = server.extensions.handle(offered).await {
+            return outcome.map_err(Failure::Rpc);
+        }
     }
+    let client = server
+        .manager
+        .active_client()
+        .await
+        .ok_or(Failure::NoCluster)?;
+    let content = read_k8s_resource(&client, uri)
+        .await
+        .map_err(|error| Failure::Read {
+            uri: uri.to_string(),
+            error,
+        })?;
+    Ok(MethodResult::cacheable(
+        serde_json::json!({
+            "contents": [{"uri": uri, "mimeType": "application/json", "text": content}]
+        }),
+        LIVE_CACHE,
+    ))
 }
 
-async fn read_k8s_resource(client: &K8sClient, uri: &str) -> Result<String, String> {
-    let stripped = uri
-        .strip_prefix("k8s://")
-        .ok_or_else(|| format!("invalid resource URI (must start with k8s://): {uri}"))?;
+async fn read_k8s_resource(client: &K8sClient, uri: &str) -> Result<String, ReadFailure> {
+    let stripped = uri.strip_prefix("k8s://").ok_or_else(|| {
+        ReadFailure::NotOurs(format!(
+            "invalid resource URI (must start with k8s://): {uri}"
+        ))
+    })?;
     let parts: Vec<&str> = stripped.split('/').collect();
     if parts.len() != 3 {
-        return Err(format!("invalid resource URI format: {uri}"));
+        return Err(ReadFailure::BadUri(format!(
+            "invalid resource URI format: {uri}"
+        )));
     }
     let (ns_or_cluster, resource_type, name) = (parts[0], parts[1], parts[2]);
 
@@ -1201,30 +1617,25 @@ async fn read_k8s_resource(client: &K8sClient, uri: &str) -> Result<String, Stri
         "jobs" => ("batch/v1", "Job"),
         "cronjobs" => ("batch/v1", "CronJob"),
         "ingresses" => ("networking.k8s.io/v1", "Ingress"),
-        _ => return Err(format!("unsupported resource type: {resource_type}")),
+        _ => {
+            return Err(ReadFailure::BadUri(format!(
+                "unsupported resource type: {resource_type}"
+            )))
+        }
     };
 
-    let mut args = serde_json::json!({
-        "api_version": api_version,
-        "kind": kind,
-        "name": name,
-    });
-    if ns_or_cluster != "cluster" {
-        args["namespace"] = serde_json::Value::String(ns_or_cluster.to_string());
-    }
-
-    mcp_k8s::resources::generic::handle_tool(client, "get_resource_json", &args)
+    let namespace = (ns_or_cluster != "cluster").then_some(ns_or_cluster);
+    mcp_k8s::resources::generic::get_object_json(client, api_version, kind, name, namespace)
         .await
-        .unwrap_or_else(|| Err("tool not found".to_string()))
+        .map_err(ReadFailure::Object)
 }
 
 // ---------------------------------------------------------------------------
 // MCP prompts/list and prompts/get
 // ---------------------------------------------------------------------------
 
-fn handle_prompts_list(request: &JsonRpcRequest) -> JsonRpcResponse {
-    success_response(
-        request,
+fn prompts_list() -> MethodResult {
+    MethodResult::cacheable(
         serde_json::json!({
             "prompts": [
                 {
@@ -1256,12 +1667,13 @@ fn handle_prompts_list(request: &JsonRpcRequest) -> JsonRpcResponse {
                 }
             ]
         }),
+        STATIC_CACHE,
     )
 }
 
-fn handle_prompts_get(request: &JsonRpcRequest) -> JsonRpcResponse {
-    let prompt_name = request.params["name"].as_str().unwrap_or("");
-    let args = &request.params["arguments"];
+fn prompts_get(params: &serde_json::Value) -> Result<MethodResult, Failure> {
+    let prompt_name = params["name"].as_str().unwrap_or("");
+    let args = &params["arguments"];
 
     let messages = match prompt_name {
         "diagnose-pod" => {
@@ -1336,17 +1748,16 @@ fn handle_prompts_get(request: &JsonRpcRequest) -> JsonRpcResponse {
             })]
         }
         _ => {
-            return error_response(request, -32602, &format!("unknown prompt: {prompt_name}"));
+            return Err(Failure::Rpc(JsonRpcError::invalid_params(format!(
+                "unknown prompt: {prompt_name}"
+            ))));
         }
     };
 
-    success_response(
-        request,
-        serde_json::json!({
-            "description": format!("Prompt: {prompt_name}"),
-            "messages": messages
-        }),
-    )
+    Ok(MethodResult::new(serde_json::json!({
+        "description": format!("Prompt: {prompt_name}"),
+        "messages": messages
+    })))
 }
 
 #[cfg(test)]
@@ -1424,6 +1835,7 @@ mod telemetry_tests {
     /// The production layers (`otel::Pipeline::layers`) over in-memory
     /// exporters, with the binary's metric view.
     fn harness() -> Harness {
+        init_test_tracing();
         let spans = InMemorySpanExporter::default();
         let metrics = InMemoryMetricExporter::default();
         let logs = InMemoryLogExporter::default();
@@ -1499,11 +1911,12 @@ mod telemetry_tests {
         req: JsonRpcRequest,
         ctx: &RequestContext,
     ) -> JsonRpcResponse {
-        let response = dispatch(manager, req, ctx)
+        let server = Server::from(manager.clone());
+        let reply = dispatch(&server, req, ctx)
             .with_subscriber(h.dispatch.clone())
             .await;
         h.pipeline.force_flush();
-        response
+        reply.response.expect("a request gets a response")
     }
 
     fn server_spans(h: &Harness) -> Vec<SpanData> {
@@ -1907,6 +2320,7 @@ mod telemetry_tests {
     }
 
     async fn router_with(options: HttpOptions) -> axum::Router {
+        init_test_tracing();
         build_router(
             manager(ActionPermissions::default()).await,
             options,
@@ -1987,6 +2401,61 @@ mod telemetry_tests {
         assert_eq!(status(router, req).await, StatusCode::PAYLOAD_TOO_LARGE);
     }
 
+    #[tokio::test]
+    async fn modern_requests_describe_themselves_on_the_span() {
+        let h = harness();
+        let manager = manager(ActionPermissions::default()).await;
+        let response = run(
+            &h,
+            &manager,
+            request(json!({"jsonrpc": "2.0", "id": 1, "method": "server/discover",
+                           "params": {"_meta": {
+                               "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                               "io.modelcontextprotocol/clientInfo": {"name": "modern-client", "version": "3.0"},
+                               "io.modelcontextprotocol/clientCapabilities": {}}}})),
+            &RequestContext::default(),
+        )
+        .await;
+        assert!(response.error.is_none());
+
+        let spans = server_spans(&h);
+        assert_eq!(spans.len(), 1);
+        // A 2026-07-28 method is named, not _OTHER.
+        assert_eq!(spans[0].name, "server/discover");
+        let a = attrs(&spans[0]);
+        assert_eq!(a[semconv::MCP_PROTOCOL_VERSION], s("2026-07-28"));
+        assert_eq!(a[semconv::MCP_K8S_CLIENT_NAME], s("modern-client"));
+        assert_eq!(a[semconv::MCP_K8S_CLIENT_VERSION], s("3.0"));
+        let points = duration_points(&h);
+        assert_eq!(points.len(), 1);
+        assert_eq!(points[0].1[semconv::MCP_METHOD_NAME], "server/discover");
+    }
+
+    #[tokio::test]
+    async fn rejected_requests_record_their_code() {
+        let h = harness();
+        let manager = manager(ActionPermissions::default()).await;
+        let response = run(
+            &h,
+            &manager,
+            request(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                           "params": {"name": "list_namespaces", "arguments": {},
+                                      "_meta": {
+                                          "io.modelcontextprotocol/protocolVersion": "1900-01-01",
+                                          "io.modelcontextprotocol/clientCapabilities": {}}}})),
+            &RequestContext::default(),
+        )
+        .await;
+        assert_eq!(response.error.as_ref().map(|e| e.code), Some(-32022));
+        let spans = server_spans(&h);
+        assert_eq!(spans.len(), 1);
+        let a = attrs(&spans[0]);
+        assert_eq!(a[semconv::RPC_STATUS_CODE], s("-32022"));
+        // A rejected tools/call isn't an unknown tool.
+        assert_eq!(a[semconv::ERROR_TYPE], s("-32022"));
+        assert!(!a.contains_key(semconv::MCP_PROTOCOL_VERSION));
+    }
+
     /// `/metrics` served only the Prometheus metrics removed in v0.8.0.
     #[tokio::test]
     async fn metrics_endpoint_is_gone() {
@@ -2003,3 +2472,19 @@ mod telemetry_tests {
         assert_eq!(status(router, scrape()).await, StatusCode::UNAUTHORIZED);
     }
 }
+
+/// Install a global default subscriber for the binary's tests, once, before
+/// any of them reaches a `tracing` callsite. Without it, a test running
+/// `dispatch` with no subscriber can register a callsite as "never enabled"
+/// at the moment a telemetry test installs its scoped one, and that test
+/// then sees no span. Every test helper that dispatches calls it.
+#[cfg(test)]
+fn init_test_tracing() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = tracing::subscriber::set_global_default(tracing_subscriber::registry());
+    });
+}
+
+#[cfg(test)]
+mod protocol_tests;

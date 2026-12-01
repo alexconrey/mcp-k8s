@@ -43,10 +43,12 @@ serves skills:
 Hosts verify every file they read against the manifest, and an approval of a
 skill is bound to its digests, so a changed skill asks for approval again.
 
-The `mcp-k8s` server doesn't speak protocol 2026-07-28 yet (tracked in
-[#47](https://github.com/alexconrey/mcp-k8s/issues/47)). Until it does, the
-skills are available to library embedders, and their sources can be read in
-the repository.
+The `mcp-k8s` server serves the bundled skills this way to clients that speak
+protocol 2026-07-28, on stdio and over HTTP (see
+[Protocol Support](./protocol.md)): `server/discover` declares the extension,
+and the results carry `ttlMs: 300000` and `cacheScope: "public"`. Clients on
+2025-11-25 (the `initialize` handshake) don't see the extension, since
+extensions are part of the protocol from 2026-07-28.
 
 ## Serving skills from an embedding application
 
@@ -90,9 +92,14 @@ is the skill `provision` at `skill://plugins/rds/provision/SKILL.md`, and
 `skill://plugins` and `skill://plugins/rds` are directories. One skill's
 directory can't contain another registered skill.
 
-**Serving requests.** Declare the capability in your `server/discover` result,
-route the extension's methods to the registry, and add the skills to
-`resources/list`:
+**Serving requests.** `SkillRegistry` implements `mcp_k8s::mcp::Extension`,
+so with the library's protocol helpers it's one line: put it in your
+`Extensions` list (`Extensions::new().with(registry)`), which declares it in
+`server/discover`, routes its requests and lists its `SKILL.md` files (see
+[Protocol Support](./protocol.md#for-library-users)); the `mcp-k8s` binary
+does exactly that. By hand: declare the capability in your
+`server/discover` result, route the extension's methods to the registry, and
+add the skills to `resources/list`:
 
 ```rust
 use mcp_k8s::skills::SkillRegistry;

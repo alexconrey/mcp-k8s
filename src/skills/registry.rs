@@ -3,7 +3,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 
+use futures::future::BoxFuture;
 use serde_json::{json, Map, Value};
+
+use crate::mcp::extension::{Extension, ExtensionRequest};
+use crate::mcp::protocol::JsonRpcError;
+pub use crate::mcp::revision::CacheScope;
+use crate::mcp::revision::MethodResult;
 
 use super::bundled::{bundled_names, bundled_skill};
 use super::skill::{check_skill_path, clip};
@@ -17,36 +23,20 @@ const DEFAULT_TTL_MS: u64 = 300_000;
 /// Default page size of `skills/list` and `resources/directory/read`.
 const DEFAULT_PAGE_SIZE: usize = 100;
 
-/// The `cacheScope` of results: who may reuse a cached result.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CacheScope {
-    /// No caller-specific data: any client or intermediary may cache and share
-    /// the result. A registry's default, since skills are the same for every
-    /// caller.
-    Public,
-    /// Reusable only within the same authorization context. Use it when the
-    /// skills served depend on who's asking.
-    Private,
-}
-
-impl CacheScope {
-    /// The wire value, `"public"` or `"private"`.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            CacheScope::Public => "public",
-            CacheScope::Private => "private",
-        }
-    }
-}
-
 /// The skills a server serves, and pure handlers for the Skills extension:
 /// `skills/list`, `skills/get`, `resources/read` of `skill://` URIs and
 /// `resources/directory/read`.
 ///
 /// Skills are keyed by path; one skill's directory can't contain another's.
 /// Results carry `resultType: "complete"`, `ttlMs` (default five minutes)
-/// and `cacheScope` (default [`CacheScope::Public`]); lists are paginated
-/// with opaque cursors, 100 entries per page by default.
+/// and `cacheScope` (default [`CacheScope::Public`], since skills are the same
+/// for every caller; use [`CacheScope::Private`] when the skills served depend
+/// on who's asking); lists are paginated with opaque cursors, 100 entries per
+/// page by default.
+///
+/// It's an [`Extension`]: add it to an [`Extensions`](crate::mcp::Extensions)
+/// list to declare it under `capabilities.extensions`, route its requests,
+/// and add its `SKILL.md` resources to `resources/list`.
 ///
 /// The registry is plain data (`Clone`, `Send`, `Sync`, contents shared):
 /// to change the skills a running server serves (say, when a plugin is
@@ -381,6 +371,44 @@ impl SkillRegistry {
         result.insert("ttlMs".into(), self.ttl_ms.into());
         result.insert("cacheScope".into(), self.cache_scope.as_str().into());
         Value::Object(result)
+    }
+}
+
+/// The Skills extension as an [`Extension`]: declared as
+/// `io.modelcontextprotocol/skills` with `{"directoryRead": true}`, serving
+/// [`SkillRegistry::handle`]'s requests and listing the `SKILL.md` resources.
+/// A [`RequestError`] becomes a `-32602` error, with `data.uri` when the
+/// request named one.
+impl Extension for SkillRegistry {
+    fn id(&self) -> &str {
+        EXTENSION_ID
+    }
+
+    fn settings(&self) -> Value {
+        self.capability().1
+    }
+
+    fn resources(&self) -> Vec<Value> {
+        SkillRegistry::resources(self)
+    }
+
+    fn handle<'a>(
+        &'a self,
+        request: ExtensionRequest<'a>,
+    ) -> BoxFuture<'a, Option<Result<MethodResult, JsonRpcError>>> {
+        let handled = SkillRegistry::handle(self, request.method, request.params).map(|outcome| {
+            outcome
+                // The result already has resultType, ttlMs and cacheScope.
+                .map(MethodResult::new)
+                .map_err(|e| {
+                    let error = JsonRpcError::new(e.code(), e.to_string());
+                    match request.uri() {
+                        Some(uri) => error.with_data(json!({ "uri": uri })),
+                        None => error,
+                    }
+                })
+        });
+        Box::pin(std::future::ready(handled))
     }
 }
 
